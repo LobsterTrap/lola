@@ -1133,6 +1133,68 @@ class TestListInstalledCmd:
         assert "version:" not in result.output
         assert "ref:" not in result.output
 
+    def test_list_flags_missing_project_path(self, cli_runner, tmp_path):
+        """lola list marks project installs whose path was removed."""
+        installed_file = tmp_path / ".lola" / "installed.yml"
+        installed_file.parent.mkdir(parents=True)
+        kept = tmp_path / "kept"
+        kept.mkdir()
+
+        registry = InstallationRegistry(installed_file)
+        for assistant in ("claude-code", "cursor"):
+            registry.add(
+                Installation(
+                    module_name="gone-mod",
+                    assistant=assistant,
+                    scope="project",
+                    project_path=str(tmp_path / "removed"),
+                )
+            )
+        registry.add(
+            Installation(
+                module_name="kept-mod",
+                assistant="claude-code",
+                scope="project",
+                project_path=str(kept),
+            )
+        )
+
+        with (
+            patch("lola.cli.install.ensure_lola_dirs"),
+            patch("lola.cli.install.get_registry", return_value=registry),
+        ):
+            result = cli_runner.invoke(list_installed_cmd, [])
+
+        assert result.exit_code == 0
+        assert result.output.count("project path no longer exists") == 1
+        assert "Found 2 stale installation(s)" in result.output
+        assert "lola uninstall <module> <path>" in result.output
+
+    def test_list_no_stale_notice_when_paths_exist(self, cli_runner, tmp_path):
+        """lola list prints no stale notice when every path exists."""
+        installed_file = tmp_path / ".lola" / "installed.yml"
+        installed_file.parent.mkdir(parents=True)
+
+        registry = InstallationRegistry(installed_file)
+        registry.add(
+            Installation(
+                module_name="kept-mod",
+                assistant="claude-code",
+                scope="project",
+                project_path=str(tmp_path),
+            )
+        )
+
+        with (
+            patch("lola.cli.install.ensure_lola_dirs"),
+            patch("lola.cli.install.get_registry", return_value=registry),
+        ):
+            result = cli_runner.invoke(list_installed_cmd, [])
+
+        assert result.exit_code == 0
+        assert "no longer exists" not in result.output
+        assert "stale installation" not in result.output
+
     def test_installation_ref_roundtrip(self, tmp_path):
         """Installation.ref persists to YAML and loads back correctly."""
         installed_file = tmp_path / "installed.yml"

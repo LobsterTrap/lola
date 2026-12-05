@@ -1488,6 +1488,7 @@ def list_installed_cmd(assistant: Optional[str]):
     console.print(f"\n[bold]Installed ({len(by_module)} {module_word})[/bold]")
     console.print()
 
+    stale = 0
     for mod_name, insts in by_module.items():
         console.print(f"[bold]{mod_name}[/bold]")
 
@@ -1507,6 +1508,9 @@ def list_installed_cmd(assistant: Optional[str]):
             console.print(f"  - [dim]scope:[/dim] {scope}")
             if project_path:
                 console.print(f'    [dim]path:[/dim] "{project_path}"')
+                if scope == "project" and not Path(project_path).exists():
+                    console.print("    [red]project path no longer exists[/red]")
+                    stale += len(scope_insts)
             console.print(f"    [dim]assistants:[/dim] \\[{assistants_str}]")
 
             version = next((i.version for i in scope_insts if i.version), None)
@@ -1523,3 +1527,7 @@ def list_installed_cmd(assistant: Optional[str]):
                         f"    [dim]append-context ({inst.assistant}):[/dim] {ctx_str}"
                     )
         console.print()
+
+    if stale:
+        console.print(f"[yellow]Found {stale} stale installation(s)[/yellow]")
+        console.print("[dim]Remove with: lola uninstall <module> <path>[/dim]")
