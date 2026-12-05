@@ -1510,7 +1510,7 @@ def list_installed_cmd(assistant: Optional[str]):
                 console.print(f'    [dim]path:[/dim] "{project_path}"')
                 if scope == "project" and not Path(project_path).exists():
                     console.print(
-                        "    [red]project path no longer exists[/red]"
+                        "    [red]project path no longer exists[/red]",
                     )
                     stale += len(scope_insts)
             console.print(f"    [dim]assistants:[/dim] \\[{assistants_str}]")
