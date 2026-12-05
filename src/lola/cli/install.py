@@ -1448,6 +1448,21 @@ def update_cmd(module_name: Optional[str], assistant: Optional[str], verbose: bo
     console.print("[green]Update complete[/green]")
 
 
+def _path_is_missing(path: str) -> bool:
+    """True only when the path is known not to exist.
+
+    A path that cannot be checked (e.g. a parent without search
+    permission) is not reported as missing.
+    """
+    try:
+        Path(path).stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
 @click.command(name="list")
 @click.option(
     "-a",
@@ -1508,7 +1523,7 @@ def list_installed_cmd(assistant: Optional[str]):
             console.print(f"  - [dim]scope:[/dim] {scope}")
             if project_path:
                 console.print(f'    [dim]path:[/dim] "{project_path}"')
-                if scope == "project" and not Path(project_path).exists():
+                if scope == "project" and _path_is_missing(project_path):
                     console.print(
                         "    [red]project path no longer exists[/red]",
                     )

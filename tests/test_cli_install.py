@@ -1,7 +1,11 @@
 """Tests for the install CLI commands."""
 
+import os
 import shutil
+import sys
 from unittest.mock import patch
+
+import pytest
 
 from lola.cli.install import (
     _fetch_from_marketplace,
@@ -1194,6 +1198,51 @@ class TestListInstalledCmd:
         assert result.exit_code == 0
         assert "no longer exists" not in result.output
         assert "stale installation" not in result.output
+
+    @pytest.mark.skipif(
+        sys.platform == "win32" or os.geteuid() == 0,
+        reason="needs POSIX permissions and a non-root user",
+    )
+    def test_list_skips_unreadable_project_path(self, cli_runner, tmp_path):
+        """A path that cannot be checked is listed, not flagged."""
+        installed_file = tmp_path / ".lola" / "installed.yml"
+        installed_file.parent.mkdir(parents=True)
+        locked = tmp_path / "locked"
+        (locked / "proj").mkdir(parents=True)
+
+        registry = InstallationRegistry(installed_file)
+        registry.add(
+            Installation(
+                module_name="locked-mod",
+                assistant="claude-code",
+                scope="project",
+                project_path=str(locked / "proj"),
+            )
+        )
+        registry.add(
+            Installation(
+                module_name="gone-mod",
+                assistant="claude-code",
+                scope="project",
+                project_path=str(tmp_path / "removed"),
+            )
+        )
+
+        locked.chmod(0)
+        try:
+            with (
+                patch("lola.cli.install.ensure_lola_dirs"),
+                patch("lola.cli.install.get_registry", return_value=registry),
+            ):
+                result = cli_runner.invoke(list_installed_cmd, [])
+        finally:
+            locked.chmod(0o755)
+
+        assert result.exit_code == 0, result.output
+        assert "locked-mod" in result.output
+        assert "gone-mod" in result.output
+        assert result.output.count("project path no longer exists") == 1
+        assert "Found 1 stale installation(s)" in result.output
 
     def test_installation_ref_roundtrip(self, tmp_path):
         """Installation.ref persists to YAML and loads back correctly."""
