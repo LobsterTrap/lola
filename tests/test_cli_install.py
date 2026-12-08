@@ -14,6 +14,39 @@ from lola.market.manager import parse_market_ref, parse_ref_suffix
 from lola.models import Installation, InstallationRegistry
 
 
+def _run_install_with_policy(
+    cli_runner, mock_lola_home, registered_module, tmp_path, options
+):
+    """Run install with the installer mocked and return its call."""
+    project = tmp_path / "project"
+    project.mkdir()
+    registry = InstallationRegistry(mock_lola_home["installed"])
+    with (
+        patch("lola.cli.install.ensure_lola_dirs"),
+        patch(
+            "lola.cli.install.get_local_modules_path",
+            return_value=mock_lola_home["modules"],
+        ),
+        patch("lola.cli.install.get_registry", return_value=registry),
+        patch("lola.cli.install.install_to_assistant", return_value=1) as installer,
+    ):
+        result = cli_runner.invoke(
+            install_cmd,
+            [registered_module.name, "-a", "claude-code", *options, str(project)],
+        )
+    return result, installer
+
+
+def _create_skill_only_module(modules_dir, name):
+    module_dir = modules_dir / name
+    skill_dir = module_dir / "skills" / "skill1"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\ndescription: Test skill\n---\n\n# Test skill\n"
+    )
+    return module_dir
+
+
 class TestInstallCmd:
     """Tests for install command."""
 
@@ -22,6 +55,205 @@ class TestInstallCmd:
         result = cli_runner.invoke(install_cmd, ["--help"])
         assert result.exit_code == 0
         assert "Install a module" in result.output
+        assert "--on-symlink-conflict" in result.output
+
+    def test_install_symlink_policy_uses_global_config(
+        self, cli_runner, mock_lola_home, registered_module, tmp_path
+    ):
+        (mock_lola_home["home"] / "config.yml").write_text(
+            "install:\n  on_symlink_conflict: skip\n"
+        )
+        result, installer = _run_install_with_policy(
+            cli_runner, mock_lola_home, registered_module, tmp_path, []
+        )
+        assert result.exit_code == 0, result.output
+        assert installer.call_args.kwargs["on_symlink_conflict"] == "skip"
+
+    def test_install_symlink_policy_cli_overrides_config(
+        self, cli_runner, mock_lola_home, registered_module, tmp_path
+    ):
+        (mock_lola_home["home"] / "config.yml").write_text(
+            "install:\n  on_symlink_conflict: skip\n"
+        )
+        result, installer = _run_install_with_policy(
+            cli_runner,
+            mock_lola_home,
+            registered_module,
+            tmp_path,
+            ["--on-symlink-conflict", "error"],
+        )
+        assert result.exit_code == 0, result.output
+        assert installer.call_args.kwargs["on_symlink_conflict"] == "error"
+
+    def test_install_symlink_policy_defaults_to_replace(
+        self, cli_runner, mock_lola_home, registered_module, tmp_path
+    ):
+        result, installer = _run_install_with_policy(
+            cli_runner, mock_lola_home, registered_module, tmp_path, []
+        )
+        assert result.exit_code == 0, result.output
+        assert installer.call_args.kwargs["on_symlink_conflict"] == "replace"
+
+    def test_install_rejects_invalid_global_config(self, cli_runner, mock_lola_home):
+        (mock_lola_home["home"] / "config.yml").write_text("install: [\n")
+        with patch("lola.cli.install.ensure_lola_dirs"):
+            result = cli_runner.invoke(install_cmd, [])
+        assert result.exit_code == 1
+        assert "Could not read Lola config" in result.output
+
+    def test_cli_policy_overrides_invalid_config(
+        self, cli_runner, mock_lola_home, registered_module, tmp_path
+    ):
+        (mock_lola_home["home"] / "config.yml").write_text("install: [\n")
+        result, installer = _run_install_with_policy(
+            cli_runner,
+            mock_lola_home,
+            registered_module,
+            tmp_path,
+            ["--on-symlink-conflict", "skip"],
+        )
+        assert result.exit_code == 0, result.output
+        assert installer.call_args.kwargs["on_symlink_conflict"] == "skip"
+
+    def test_opencode_instruction_symlink_error_exits_nonzero(
+        self, cli_runner, mock_lola_home, tmp_path
+    ):
+        module_dir = mock_lola_home["modules"] / "opencode-instructions"
+        module_dir.mkdir()
+        (module_dir / "AGENTS.md").write_text("module instructions")
+
+        project = tmp_path / "project"
+        project.mkdir()
+        external = tmp_path / "external.md"
+        external.write_text("external instructions")
+        instructions_link = project / "AGENTS.md"
+        instructions_link.symlink_to(external)
+
+        result = cli_runner.invoke(
+            install_cmd,
+            [
+                module_dir.name,
+                "-a",
+                "opencode",
+                "--on-symlink-conflict",
+                "error",
+                str(project),
+            ],
+        )
+
+        assert result.exit_code == 1
+        assert "Symlink conflict for instructions" in result.output
+        assert instructions_link.is_symlink()
+        assert external.read_text() == "external instructions"
+
+    def test_ordinary_skill_symlink_error_exits_nonzero(
+        self, cli_runner, mock_lola_home, tmp_path
+    ):
+        module_dir = _create_skill_only_module(
+            mock_lola_home["modules"], "ordinary-skill"
+        )
+        project = tmp_path / "project"
+        project.mkdir()
+        external = tmp_path / "external-skill"
+        external.mkdir()
+        (external / "SKILL.md").write_text("external skill")
+        skill_link = project / ".claude" / "skills" / "skill1"
+        skill_link.parent.mkdir(parents=True)
+        skill_link.symlink_to(external, target_is_directory=True)
+
+        result = cli_runner.invoke(
+            install_cmd,
+            [
+                module_dir.name,
+                "-a",
+                "claude-code",
+                "--on-symlink-conflict",
+                "error",
+                str(project),
+            ],
+        )
+
+        assert result.exit_code == 1
+        assert "Symlink conflict for skill 'skill1'" in result.output
+        assert skill_link.is_symlink()
+        assert (external / "SKILL.md").read_text() == "external skill"
+
+    def test_managed_skill_only_symlink_error_exits_nonzero(
+        self, cli_runner, mock_lola_home, tmp_path
+    ):
+        module_dir = _create_skill_only_module(
+            mock_lola_home["modules"], "managed-skill"
+        )
+        project = tmp_path / "project"
+        project.mkdir()
+        external = tmp_path / "external.md"
+        external.write_text("external managed skill")
+        skill_link = project / "GEMINI.md"
+        skill_link.symlink_to(external)
+
+        result = cli_runner.invoke(
+            install_cmd,
+            [
+                module_dir.name,
+                "-a",
+                "gemini-cli",
+                "--on-symlink-conflict",
+                "error",
+                str(project),
+            ],
+        )
+
+        assert result.exit_code == 1
+        assert "Symlink conflict at managed skill destination" in result.output
+        assert skill_link.is_symlink()
+        assert external.read_text() == "external managed skill"
+
+    def test_opencode_parent_symlink_aborts_all_resources_with_nonzero_exit(
+        self, cli_runner, mock_lola_home, tmp_path
+    ):
+        module_dir = mock_lola_home["modules"] / "opencode-parent-link"
+        (module_dir / "skills" / "skill1").mkdir(parents=True)
+        (module_dir / "skills" / "skill1" / "SKILL.md").write_text(
+            "---\ndescription: test\n---\n\nSkill content\n"
+        )
+        (module_dir / "commands").mkdir()
+        (module_dir / "commands" / "review.md").write_text(
+            "---\ndescription: test\n---\n\nReview command\n"
+        )
+        (module_dir / "agents").mkdir()
+        (module_dir / "agents" / "reviewer.md").write_text(
+            "---\nname: reviewer\ndescription: test\n---\n\nReview agent\n"
+        )
+        (module_dir / "mcps.json").write_text(
+            '{"mcpServers":{"example":{"command":"echo","args":["ok"]}}}'
+        )
+        (module_dir / "AGENTS.md").write_text("module instructions")
+
+        project = tmp_path / "project"
+        project.mkdir()
+        external = tmp_path / "external-opencode"
+        external.mkdir()
+        (project / ".opencode").symlink_to(external, target_is_directory=True)
+
+        result = cli_runner.invoke(
+            install_cmd,
+            [
+                module_dir.name,
+                "-a",
+                "opencode",
+                "--on-symlink-conflict",
+                "replace",
+                str(project),
+            ],
+        )
+
+        assert result.exit_code == 1, result.output
+        assert "symlinked parent" in result.output.lower()
+        assert list(external.iterdir()) == []
+        assert not (project / "opencode.json").exists()
+        assert not (project / "AGENTS.md").exists()
+        registry = InstallationRegistry(mock_lola_home["installed"])
+        assert registry.find(module_dir.name) == []
 
     def test_install_missing_module(self, cli_runner, tmp_path):
         """Fail when module not found."""

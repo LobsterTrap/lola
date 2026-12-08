@@ -14,7 +14,7 @@ from lola.agent_plugins import (
 from lola.agent_plugin_scaffold import ScaffoldOptions, scaffold_agent_plugin
 from lola.cli.install import install_cmd, update_cmd
 from lola.exceptions import ValidationError
-from lola.models import Module
+from lola.models import InstallationRegistry, Module
 from lola.parsers import save_source_info
 
 
@@ -608,6 +608,89 @@ def test_install_materializes_plugin_mcps(
         "url": "https://example.com/mcp",
     }
     assert (project / ".lola" / "plugin-data" / "portable-plugin").is_dir()
+
+
+def test_install_plugin_data_leaf_error_exits_nonzero(
+    tmp_path: Path, mock_lola_home: dict, cli_runner
+) -> None:
+    """An MCP plugin-data leaf symlink fails before CLI installation writes."""
+    _register_plugin(mock_lola_home["modules"])
+    project = tmp_path / "project"
+    plugin_data_parent = project / ".lola" / "plugin-data"
+    plugin_data_parent.mkdir(parents=True)
+    external_data = tmp_path / "external-plugin-data"
+    external_data.mkdir()
+    marker = external_data / "keep.txt"
+    marker.write_text("external data remains unchanged")
+    plugin_data_link = plugin_data_parent / "portable-plugin"
+    plugin_data_link.symlink_to(external_data, target_is_directory=True)
+
+    result = cli_runner.invoke(
+        install_cmd,
+        [
+            "portable-plugin",
+            str(project),
+            "-a",
+            "claude-code",
+            "--on-symlink-conflict",
+            "error",
+        ],
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "Symlink conflict for MCP plugin data" in result.output
+    assert plugin_data_link.is_symlink()
+    assert marker.read_text() == "external data remains unchanged"
+    assert list(external_data.iterdir()) == [marker]
+    assert not (project / ".mcp.json").exists()
+    assert not (project / ".lola" / "modules" / "portable-plugin").exists()
+    registry = InstallationRegistry(mock_lola_home["installed"])
+    assert registry.find("portable-plugin") == []
+
+
+def test_replace_preserves_plugin_data_link_when_materialization_fails(
+    tmp_path: Path,
+) -> None:
+    """A failed MCP conversion does not remove the previous plugin-data link."""
+    from unittest import mock
+
+    from lola.targets.claude_code import ClaudeCodeTarget
+    from lola.targets.install import _install_mcps
+
+    module_dir = tmp_path / "module"
+    module_dir.mkdir()
+    module = Module(
+        name="portable-plugin",
+        path=module_dir,
+        content_path=module_dir,
+        mcps=["local"],
+        mcps_data={"local": {"type": "stdio", "command": "server"}},
+    )
+    project = tmp_path / "project"
+    plugin_data_parent = project / ".lola" / "plugin-data"
+    plugin_data_parent.mkdir(parents=True)
+    external_data = tmp_path / "external-plugin-data"
+    external_data.mkdir()
+    marker = external_data / "keep.txt"
+    marker.write_text("keep existing data")
+    plugin_data_link = plugin_data_parent / "portable-plugin"
+    plugin_data_link.symlink_to(external_data, target_is_directory=True)
+
+    with mock.patch(
+        "lola.agent_plugins.materialize_module_mcps",
+        side_effect=ValueError("invalid portable MCP value"),
+    ):
+        with pytest.raises(ValueError, match="invalid portable MCP value"):
+            _install_mcps(
+                ClaudeCodeTarget(),
+                module,
+                module_dir,
+                str(project),
+                on_symlink_conflict="replace",
+            )
+
+    assert plugin_data_link.is_symlink()
+    assert marker.read_text() == "keep existing data"
 
 
 def test_update_rematerializes_plugin_mcps(

@@ -119,14 +119,24 @@ def materialize_module_mcps(
     module_name: str,
     scope: str,
     project_path: str | None,
+    create_data_dir: bool = True,
 ) -> dict[str, dict[str, object]]:
     """Materialize a plugin's MCP servers with its data directory."""
-    if scope == "user":
-        plugin_data = config.LOLA_HOME / "plugin-data" / module_name
-    else:
-        plugin_data = Path(project_path or ".") / ".lola" / "plugin-data" / module_name
-    plugin_data.mkdir(parents=True, exist_ok=True)
+    plugin_data = module_plugin_data_path(module_name, scope, project_path)
+    if create_data_dir:
+        plugin_data.mkdir(parents=True, exist_ok=True)
     return materialize_mcps(servers, plugin_root, plugin_data)
+
+
+def module_plugin_data_path(
+    module_name: str,
+    scope: str,
+    project_path: str | None,
+) -> Path:
+    """Return the directory where a module's plugin data is materialized."""
+    if scope == "user":
+        return config.LOLA_HOME / "plugin-data" / module_name
+    return Path(project_path or ".") / ".lola" / "plugin-data" / module_name
 
 
 def materialize_mcps(
@@ -136,7 +146,9 @@ def materialize_mcps(
 ) -> dict[str, dict[str, object]]:
     """Translate portable MCP values to Lola's target-neutral shape."""
     root_value = str(plugin_root.resolve())
-    data_value = str(plugin_data.resolve())
+    # Do not follow a leaf symlink here: callers may be validating a replace
+    # operation before unlinking that destination.
+    data_value = str(plugin_data.absolute())
     result: dict[str, dict[str, object]] = {}
     for name, source in servers.items():
         server = dict(source)

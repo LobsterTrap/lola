@@ -176,6 +176,16 @@ class AssistantTarget(ABC):
         """
         ...
 
+    def get_instructions_destination_path(
+        self, project_path: str, module_name: str, scope: str = "project"
+    ) -> Path:
+        """Get the actual leaf path written for this module's instructions.
+
+        Most targets write directly to ``get_instructions_path``. Targets that
+        write module-specific files inside a directory should override this.
+        """
+        return self.get_instructions_path(project_path, scope)
+
     @abstractmethod
     def generate_skill(
         self,

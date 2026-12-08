@@ -13,8 +13,15 @@ import click
 from rich.console import Console
 
 from lola.cli.completions import complete_module_names, complete_installed_module_names
-from lola.config import MODULES_DIR, MARKET_DIR, CACHE_DIR
+from lola.config import (
+    CACHE_DIR,
+    MARKET_DIR,
+    MODULES_DIR,
+    SymlinkConflictPolicy,
+    get_install_symlink_conflict_policy,
+)
 from lola.exceptions import (
+    InstallationError,
     ModuleInvalidError,
     ModuleNotFoundError,
     PathNotFoundError,
@@ -747,6 +754,15 @@ def _format_update_summary(result: UpdateResult) -> str:
     help="Overwrite existing skills without prompting",
 )
 @click.option(
+    "--on-symlink-conflict",
+    type=click.Choice(["replace", "skip", "error"]),
+    default=None,
+    help=(
+        "How to handle symlinked resource destinations "
+        "(default: ~/.lola/config.yml or replace)"
+    ),
+)
+@click.option(
     "--pre-install",
     type=click.Path(exists=False),
     default=None,
@@ -790,6 +806,7 @@ def install_cmd(
     assistant: Optional[str],
     verbose: bool,
     force: bool,
+    on_symlink_conflict: SymlinkConflictPolicy | None,
     pre_install: Optional[str],
     post_install: Optional[str],
     append_context: tuple[str, ...],
@@ -819,6 +836,14 @@ def install_cmd(
     project_path = _resolve_install_path(assistant, project_path, workspace)
 
     ensure_lola_dirs()
+    if on_symlink_conflict is not None:
+        effective_policy = on_symlink_conflict
+    else:
+        try:
+            configured_policy = get_install_symlink_conflict_policy()
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
+        effective_policy = configured_policy or "replace"
 
     # Resolve module_name interactively when omitted
     if module_name is None:
@@ -1001,19 +1026,23 @@ def install_cmd(
 
     total_installed = 0
     for asst in assistants_to_install:
-        total_installed += install_to_assistant(
-            module,
-            asst,
-            scope,
-            install_project_path,
-            local_modules,
-            registry,
-            verbose,
-            force,
-            effective_pre_install,
-            effective_post_install,
-            append_context_list,
-        )
+        try:
+            total_installed += install_to_assistant(
+                module,
+                asst,
+                scope,
+                install_project_path,
+                local_modules,
+                registry,
+                verbose,
+                force,
+                effective_pre_install,
+                effective_post_install,
+                append_context_list,
+                on_symlink_conflict=effective_policy,
+            )
+        except InstallationError as exc:
+            handle_lola_error(exc)
 
     # Update installation records with version/ref from marketplace metadata
     if module_dict:
