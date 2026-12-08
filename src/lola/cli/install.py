@@ -758,7 +758,7 @@ def _format_update_summary(result: UpdateResult) -> str:
     type=click.Choice(["replace", "skip", "error"]),
     default=None,
     help=(
-        "How to handle symlinked skill destinations "
+        "How to handle symlinked resource destinations "
         "(default: ~/.lola/config.yml or replace)"
     ),
 )
