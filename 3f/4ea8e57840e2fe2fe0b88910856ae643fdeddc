@@ -1,0 +1,18 @@
+docs/adr/polyglot-formats.md
+  h_df0b3bca5e796d 1-546
+docs/dev-guide/design/claude-adapter.md
+  h_df0b3bca5e796d 1-255
+docs/dev-guide/design/polyglot-formats.md
+  h_df0b3bca5e796d 1-390
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3f4ea8e57840e2fe2fe0b88910856ae643fdeddc",
+  "prompts": {},
+  "humans": {
+    "h_df0b3bca5e796d": {
+      "author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
