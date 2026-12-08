@@ -1,0 +1,21 @@
+docs/adr/extension-sandboxing.md
+  s_609d03ca94b437::t_38e3a91fdab1d9 1-356
+docs/dev-guide/design/extension-sandboxing.md
+  s_609d03ca94b437::t_9127a4b620674c 1-615
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ef8f907da5b50b57e977e18afdaa47cfb1f46bb6",
+  "prompts": {},
+  "sessions": {
+    "s_609d03ca94b437": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7d76d0e0-2c99-47da-b331-575c605c94f5",
+        "model": "unknown"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
