@@ -49,6 +49,15 @@ class CursorTarget(MCPSupportMixin, BaseAssistantTarget):
         base = Path.home() if scope == "user" else Path(project_path)
         return base / ".cursor" / "rules"
 
+    def get_instructions_destination_path(
+        self, project_path: str, module_name: str, scope: str = "project"
+    ) -> Path:
+        """Return the module-specific Cursor instructions file."""
+        return (
+            self.get_instructions_path(project_path, scope)
+            / f"{module_name}-instructions.mdc"
+        )
+
     def get_mcp_path(self, project_path: str, scope: str = "project") -> Path:
         base = Path.home() if scope == "user" else Path(project_path)
         return base / ".cursor" / "mcp.json"
