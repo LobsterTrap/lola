@@ -1,0 +1,25 @@
+docs/adr/cli-object-model.md
+  s_609d03ca94b437::t_0fb59390e6113f 1-343
+docs/adr/cli-verb-conventions.md
+  s_609d03ca94b437::t_272cbf5e9dc2db 1-257
+docs/dev-guide/design/cli-object-model.md
+  s_609d03ca94b437::t_7054deed779c23 1-191
+docs/dev-guide/design/cli-verb-conventions.md
+  s_609d03ca94b437::t_36c4e0a659c5ab 1-205
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "274fd8a7f74bacbcbf2a3246d741587e0b55af03",
+  "prompts": {},
+  "sessions": {
+    "s_609d03ca94b437": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7d76d0e0-2c99-47da-b331-575c605c94f5",
+        "model": "unknown"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
