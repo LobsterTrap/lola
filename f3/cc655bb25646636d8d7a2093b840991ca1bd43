@@ -1,0 +1,16 @@
+docs/adr/assistant-file-ownership.md
+  h_df0b3bca5e796d 1-499
+docs/dev-guide/design/assistant-file-ownership.md
+  h_df0b3bca5e796d 1-416
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f3cc655bb25646636d8d7a2093b840991ca1bd43",
+  "prompts": {},
+  "humans": {
+    "h_df0b3bca5e796d": {
+      "author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
