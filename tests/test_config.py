@@ -4,7 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from lola.config import LOLA_HOME, MODULES_DIR, INSTALLED_FILE, SKILL_FILE
+from lola.config import (
+    INSTALLED_FILE,
+    LOLA_HOME,
+    MODULES_DIR,
+    SKILL_FILE,
+    get_install_symlink_conflict_policy,
+)
 from lola.exceptions import UnknownAssistantError
 from lola.parsers import SOURCE_TYPES
 from lola.targets import TARGETS, get_target
@@ -35,6 +41,58 @@ class TestConfigConstants:
         assert "zip" in SOURCE_TYPES
         assert "tar" in SOURCE_TYPES
         assert "folder" in SOURCE_TYPES
+
+
+class TestInstallSymlinkConfig:
+    """Tests for the optional global install policy."""
+
+    def test_missing_config_uses_no_override(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("lola.config.LOLA_HOME", tmp_path)
+        assert get_install_symlink_conflict_policy() is None
+
+    def test_empty_config_uses_no_override(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("lola.config.LOLA_HOME", tmp_path)
+        (tmp_path / "config.yml").write_text("")
+        assert get_install_symlink_conflict_policy() is None
+
+    def test_missing_setting_uses_no_override(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("lola.config.LOLA_HOME", tmp_path)
+        (tmp_path / "config.yml").write_text("install: {}\n")
+        assert get_install_symlink_conflict_policy() is None
+
+    @pytest.mark.parametrize("policy", ["replace", "skip", "error"])
+    def test_reads_configured_policy(self, tmp_path, monkeypatch, policy):
+        monkeypatch.setattr("lola.config.LOLA_HOME", tmp_path)
+        (tmp_path / "config.yml").write_text(
+            f"install:\n  on_symlink_conflict: {policy}\n"
+        )
+        assert get_install_symlink_conflict_policy() == policy
+
+    def test_rejects_invalid_policy(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("lola.config.LOLA_HOME", tmp_path)
+        (tmp_path / "config.yml").write_text(
+            "install:\n  on_symlink_conflict: preserve\n"
+        )
+        with pytest.raises(ValueError, match="replace, skip, error"):
+            get_install_symlink_conflict_policy()
+
+    def test_rejects_invalid_yaml(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("lola.config.LOLA_HOME", tmp_path)
+        (tmp_path / "config.yml").write_text("install: [\n")
+        with pytest.raises(ValueError, match="Could not read Lola config"):
+            get_install_symlink_conflict_policy()
+
+    def test_rejects_non_mapping_root(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("lola.config.LOLA_HOME", tmp_path)
+        (tmp_path / "config.yml").write_text("- invalid\n")
+        with pytest.raises(ValueError, match="must be a YAML mapping"):
+            get_install_symlink_conflict_policy()
+
+    def test_rejects_non_mapping_install_section(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("lola.config.LOLA_HOME", tmp_path)
+        (tmp_path / "config.yml").write_text("install: []\n")
+        with pytest.raises(ValueError, match="'install'.*YAML mapping"):
+            get_install_symlink_conflict_policy()
 
 
 class TestTargetsConfig:
