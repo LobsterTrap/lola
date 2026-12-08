@@ -22,6 +22,7 @@ import click
 from rich.console import Console
 
 import lola.config as config
+from lola.config import SymlinkConflictPolicy
 from lola.exceptions import InstallationError
 from lola.models import Installation, InstallationRegistry, Module
 from lola.prompts import is_interactive, prompt_agent_conflict, prompt_command_conflict
@@ -31,6 +32,7 @@ from .base import (
     _get_content_path,
     _get_skill_description,
     _skill_source_dir,
+    unlink_symlink_if_present,
 )
 
 console = Console()
@@ -60,6 +62,14 @@ def _path_contains_symlink(base: Path, child: Path) -> bool:
         if current.is_symlink():
             return True
     return False
+
+
+def _first_symlinked_parent(path: Path) -> Path | None:
+    """Return the first symlink component above ``path``, if any."""
+    for parent in path.absolute().parents:
+        if parent.is_symlink():
+            return parent
+    return None
 
 
 def _generation_is_idempotent(
@@ -270,10 +280,7 @@ def _check_skill_exists(
         return False
     else:
         # For file-based targets, check if directory/file exists
-        if target.name == "cursor":
-            candidate = skill_dest / f"{skill_name}.mdc"
-        else:
-            candidate = skill_dest / skill_name
+        candidate = _skill_destination_path(target, skill_dest, skill_name)
         return candidate.is_symlink() or candidate.exists()
 
 
@@ -284,6 +291,7 @@ def _install_skills(
     project_path: str | None,
     scope: str = "project",
     force: bool = False,
+    on_symlink_conflict: SymlinkConflictPolicy = "replace",
 ) -> tuple[list[str], list[str]]:
     """Install skills for a target. Returns (installed, failed) lists."""
     if not module.skills:
@@ -308,6 +316,31 @@ def _install_skills(
                 installed.append(skill)
             else:
                 failed.append(skill)
+        parent_symlink = _first_symlinked_parent(skill_dest)
+        if batch_skills and parent_symlink:
+            console.print(
+                f"  [red]Error: refusing to write through symlinked parent "
+                f"'{parent_symlink}'[/red]"
+            )
+            return [], [*failed, *(skill for skill, _, _ in batch_skills)]
+        if batch_skills and skill_dest.is_symlink():
+            if on_symlink_conflict == "skip":
+                console.print(
+                    f"  [yellow]Skipped symlinked skill destination "
+                    f"'{skill_dest}'[/yellow]"
+                )
+                return [], failed
+            if on_symlink_conflict == "error":
+                raise InstallationError(
+                    module.name,
+                    target.name,
+                    message=(
+                        f"Symlink conflict at managed skill destination "
+                        f"'{skill_dest}'; leaving it unchanged"
+                    ),
+                )
+            # Do not read or write through a managed-file symlink.
+            unlink_symlink_if_present(skill_dest)
         if batch_skills:
             target.generate_skills_batch(
                 skill_dest, module.name, batch_skills, project_path
@@ -316,6 +349,34 @@ def _install_skills(
         for skill in module.skills:
             source = _skill_source_dir(local_module_path, skill, content_dirname)
             skill_name = skill  # Use unprefixed name by default
+            destination = _skill_destination_path(target, skill_dest, skill_name)
+            parent_symlink = _first_symlinked_parent(destination)
+            if parent_symlink:
+                console.print(
+                    f"  [red]Error: refusing to write through symlinked parent "
+                    f"'{parent_symlink}'[/red]"
+                )
+                failed.append(skill_name)
+                continue
+            if _skill_destination_is_symlink(target, skill_dest, skill_name):
+                if on_symlink_conflict == "skip":
+                    console.print(
+                        f"  [yellow]Skipped '{skill_name}' due to "
+                        "symlink conflict[/yellow]"
+                    )
+                    continue
+                if on_symlink_conflict == "error":
+                    raise InstallationError(
+                        module.name,
+                        target.name,
+                        message=(
+                            f"Symlink conflict for skill '{skill_name}' at "
+                            f"'{destination}'; leaving it unchanged"
+                        ),
+                    )
+                # Replace the link itself; do not route this explicit policy
+                # through the ordinary existing-skill confirmation flow.
+                unlink_symlink_if_present(destination)
 
             # Check if skill already exists
             if _check_skill_exists(target, skill_name, project_path, scope):
@@ -360,6 +421,22 @@ def _install_skills(
                 failed.append(skill)
 
     return installed, failed
+
+
+def _skill_destination_is_symlink(
+    target: AssistantTarget, skill_dest: Path, skill_name: str
+) -> bool:
+    """Return whether the actual skill leaf destination is a symlink."""
+    return _skill_destination_path(target, skill_dest, skill_name).is_symlink()
+
+
+def _skill_destination_path(
+    target: AssistantTarget, skill_dest: Path, skill_name: str
+) -> Path:
+    """Return the path the target's skill generator writes to."""
+    if target.uses_managed_section:
+        return skill_dest
+    return skill_dest / skill_name
 
 
 def _install_commands(
@@ -480,6 +557,7 @@ def _install_instructions(
     project_path: str | None,
     append_context: list[str] | None = None,
     scope: str = "project",
+    on_symlink_conflict: SymlinkConflictPolicy = "replace",
 ) -> bool:
     """Install module instructions for a target. Returns True if installed."""
 
@@ -491,6 +569,38 @@ def _install_instructions(
 
     # Type checker: at this point project_path is guaranteed to be a string
     instructions_dest = target.get_instructions_path(cast(str, project_path), scope)
+    if target.name == "opencode" or (
+        target.uses_managed_section
+        and instructions_dest == target.get_skill_path(cast(str, project_path), scope)
+    ):
+        parent_symlink = _first_symlinked_parent(instructions_dest)
+        if parent_symlink:
+            raise InstallationError(
+                module.name,
+                target.name,
+                message=(
+                    "Refusing to write instructions through symlinked parent "
+                    f"'{parent_symlink}'"
+                ),
+            )
+        if instructions_dest.is_symlink():
+            if on_symlink_conflict == "replace":
+                unlink_symlink_if_present(instructions_dest)
+            elif on_symlink_conflict == "skip":
+                console.print(
+                    "  [yellow]Skipped instructions due to symlink conflict; "
+                    "leaving destination unchanged[/yellow]"
+                )
+                return False
+            else:
+                raise InstallationError(
+                    module.name,
+                    target.name,
+                    message=(
+                        f"Symlink conflict for instructions at '{instructions_dest}'; "
+                        "leaving it unchanged"
+                    ),
+                )
 
     # --append-context: insert references instead of verbatim copy
     if append_context:
@@ -692,6 +802,7 @@ def install_to_assistant(
     pre_install_script: Optional[str] = None,
     post_install_script: Optional[str] = None,
     append_context: Optional[list[str]] = None,
+    on_symlink_conflict: SymlinkConflictPolicy = "replace",
 ) -> int:
     """Install module to a specific assistant."""
     # Late import to avoid circular imports - get_target is defined in __init__.py
@@ -718,7 +829,13 @@ def install_to_assistant(
             raise
 
     installed_skills, failed_skills = _install_skills(
-        target, module, local_module_path, project_path, scope, force
+        target,
+        module,
+        local_module_path,
+        project_path,
+        scope,
+        force,
+        on_symlink_conflict,
     )
     installed_commands, failed_commands = _install_commands(
         target, module, local_module_path, project_path, force, scope
@@ -730,7 +847,13 @@ def install_to_assistant(
         target, module, local_module_path, project_path, scope
     )
     instructions_installed = _install_instructions(
-        target, module, local_module_path, project_path, append_context, scope
+        target,
+        module,
+        local_module_path,
+        project_path,
+        append_context,
+        scope,
+        on_symlink_conflict,
     )
 
     _print_summary(
