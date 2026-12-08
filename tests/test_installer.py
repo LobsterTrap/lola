@@ -404,6 +404,36 @@ class TestInstallSkillsSymlink:
             name="mymod", path=module_dir, content_path=module_dir, skills=["skill1"]
         )
 
+    def test_missing_skill_source_preserves_existing_symlink(
+        self, tmp_path: Path
+    ) -> None:
+        """A missing source is reported before any existing leaf link changes."""
+        from lola.targets.claude_code import ClaudeCodeTarget
+        from lola.targets.install import _install_skills
+
+        module_dir = tmp_path / "incomplete-module"
+        module_dir.mkdir()
+        module = Module(
+            name="mymod", path=module_dir, content_path=module_dir, skills=["skill1"]
+        )
+        project = tmp_path / "project"
+        skills_dir = project / ".claude" / "skills"
+        skills_dir.mkdir(parents=True)
+        external = tmp_path / "external-skill"
+        external.mkdir()
+        (external / "SKILL.md").write_text("keep me")
+        link = skills_dir / "skill1"
+        link.symlink_to(external, target_is_directory=True)
+
+        installed, failed = _install_skills(
+            ClaudeCodeTarget(), module, module_dir, str(project)
+        )
+
+        assert installed == []
+        assert failed == ["skill1"]
+        assert link.is_symlink()
+        assert (external / "SKILL.md").read_text() == "keep me"
+
     @pytest.mark.parametrize("parent_component", [".claude", ".claude/skills"])
     @pytest.mark.parametrize("policy", ["replace", "skip", "error"])
     def test_symlinked_parent_fails_closed_for_every_policy(
@@ -413,6 +443,7 @@ class TestInstallSkillsSymlink:
         policy: Literal["replace", "skip", "error"],
     ) -> None:
         """Never write through or remove a symlinked parent directory."""
+        from lola.exceptions import InstallationError
         from lola.targets.claude_code import ClaudeCodeTarget
         from lola.targets.install import _install_skills
 
@@ -428,16 +459,15 @@ class TestInstallSkillsSymlink:
         target = ClaudeCodeTarget()
         module = self._make_module(tmp_path)
 
-        installed, failed = _install_skills(
-            target,
-            module,
-            module.path,
-            str(project),
-            on_symlink_conflict=policy,
-        )
+        with pytest.raises(InstallationError, match="symlinked parent"):
+            _install_skills(
+                target,
+                module,
+                module.path,
+                str(project),
+                on_symlink_conflict=policy,
+            )
 
-        assert installed == []
-        assert failed == ["skill1"]
         assert link.is_symlink()
         assert (external / "outside.txt").read_text() == "outside"
         assert not (target.get_skill_path(str(project)) / "skill1").exists()
@@ -673,6 +703,211 @@ class TestInstallSkillsSymlink:
         assert link.is_symlink()
         assert (external / "SKILL.md").read_text() == "external"
 
+    def test_error_policy_preflights_all_skills_before_writing(
+        self, tmp_path: Path
+    ) -> None:
+        """A later skill conflict must not leave earlier skills unregistered."""
+        from lola.exceptions import InstallationError
+        from lola.targets.claude_code import ClaudeCodeTarget
+        from lola.targets.install import _install_skills
+
+        project = tmp_path / "project"
+        project.mkdir()
+        module_dir = tmp_path / "multi-skill"
+        for name in ("first", "second"):
+            skill_dir = module_dir / "skills" / name
+            skill_dir.mkdir(parents=True)
+            (skill_dir / "SKILL.md").write_text(f"new {name}")
+        module = Module(
+            name="mymod",
+            path=module_dir,
+            content_path=module_dir,
+            skills=["first", "second"],
+        )
+        target = ClaudeCodeTarget()
+        skills_dir = target.get_skill_path(str(project))
+        skills_dir.mkdir(parents=True)
+        external = tmp_path / "external"
+        external.mkdir()
+        (external / "SKILL.md").write_text("external")
+        second_link = skills_dir / "second"
+        second_link.symlink_to(external, target_is_directory=True)
+
+        with pytest.raises(InstallationError, match="Symlink conflict for skill"):
+            _install_skills(
+                target,
+                module,
+                module_dir,
+                str(project),
+                on_symlink_conflict="error",
+            )
+
+        assert not (skills_dir / "first").exists()
+        assert second_link.is_symlink()
+        assert (external / "SKILL.md").read_text() == "external"
+
+    @pytest.mark.parametrize("policy", ["replace", "skip", "error"])
+    def test_prefixed_skill_destination_uses_symlink_policy(
+        self, tmp_path: Path, policy: Literal["replace", "skip", "error"]
+    ) -> None:
+        """The selected prefixed destination gets the same conflict handling."""
+        from unittest import mock
+
+        from lola.exceptions import InstallationError
+        from lola.targets.claude_code import ClaudeCodeTarget
+        from lola.targets.install import _install_skills
+
+        project = tmp_path / "project"
+        skills_dir = project / ".claude" / "skills"
+        skills_dir.mkdir(parents=True)
+        existing = skills_dir / "skill1"
+        existing.mkdir()
+        (existing / "SKILL.md").write_text("existing")
+        external = tmp_path / "external"
+        external.mkdir()
+        (external / "SKILL.md").write_text("external")
+        prefixed_link = skills_dir / "mymod_skill1"
+        prefixed_link.symlink_to(external, target_is_directory=True)
+        module = self._make_module(tmp_path, content="new")
+
+        with (
+            mock.patch("lola.targets.install.is_interactive", return_value=True),
+            mock.patch("lola.targets.install.click.confirm", side_effect=[False, True]),
+        ):
+            if policy == "error":
+                with pytest.raises(InstallationError, match="Symlink conflict"):
+                    _install_skills(
+                        ClaudeCodeTarget(),
+                        module,
+                        module.path,
+                        str(project),
+                        on_symlink_conflict=policy,
+                    )
+                installed: list[str] = []
+                failed: list[str] = []
+            else:
+                installed, failed = _install_skills(
+                    ClaudeCodeTarget(),
+                    module,
+                    module.path,
+                    str(project),
+                    on_symlink_conflict=policy,
+                )
+
+        assert existing.is_dir()
+        assert (existing / "SKILL.md").read_text() == "existing"
+        if policy == "replace":
+            assert installed == ["mymod_skill1"]
+            assert failed == []
+            assert not prefixed_link.is_symlink()
+            assert (prefixed_link / "SKILL.md").read_text() == "new"
+        else:
+            assert installed == []
+            assert failed == []
+            assert prefixed_link.is_symlink()
+        assert (external / "SKILL.md").read_text() == "external"
+
+    def test_prefixed_skill_existing_directory_is_not_silently_overwritten(
+        self, tmp_path: Path
+    ) -> None:
+        """Choosing a prefix does not bypass ordinary overwrite confirmation."""
+        from unittest import mock
+
+        from lola.targets.claude_code import ClaudeCodeTarget
+        from lola.targets.install import _install_skills
+
+        project = tmp_path / "project"
+        skills_dir = project / ".claude" / "skills"
+        skills_dir.mkdir(parents=True)
+        (skills_dir / "skill1").mkdir()
+        (skills_dir / "skill1" / "SKILL.md").write_text("original skill")
+        prefixed = skills_dir / "mymod_skill1"
+        prefixed.mkdir()
+        (prefixed / "SKILL.md").write_text("original prefixed skill")
+        module = self._make_module(tmp_path, content="new skill")
+
+        with (
+            mock.patch("lola.targets.install.is_interactive", return_value=True),
+            mock.patch(
+                "lola.targets.install.click.confirm",
+                side_effect=[False, True, False],
+            ) as confirm,
+        ):
+            installed, failed = _install_skills(
+                ClaudeCodeTarget(), module, module.path, str(project)
+            )
+
+        assert installed == []
+        assert failed == []
+        assert (skills_dir / "skill1" / "SKILL.md").read_text() == "original skill"
+        assert (prefixed / "SKILL.md").read_text() == "original prefixed skill"
+        assert confirm.call_count == 3
+
+    def test_dynamic_later_prefixed_symlink_conflict_writes_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        """Revalidation rejects later conflicts before writes or registry updates."""
+        from unittest import mock
+
+        from lola.exceptions import InstallationError
+        from lola.targets.claude_code import ClaudeCodeTarget
+        from lola.targets.install import copy_module_to_local as real_copy
+
+        module_dir = tmp_path / "modules" / "mymod"
+        for name in ("first", "second"):
+            skill_dir = module_dir / "skills" / name
+            skill_dir.mkdir(parents=True)
+            (skill_dir / "SKILL.md").write_text(f"new {name}")
+        module = Module(
+            name="mymod",
+            path=module_dir,
+            content_path=module_dir,
+            skills=["first", "second"],
+        )
+        project = tmp_path / "project"
+        skills_dir = project / ".claude" / "skills"
+        skills_dir.mkdir(parents=True)
+        (skills_dir / "second").mkdir()
+        (skills_dir / "second" / "SKILL.md").write_text("keep existing")
+        external = tmp_path / "external"
+        external.mkdir()
+        (external / "SKILL.md").write_text("keep external")
+        prefixed_link = skills_dir / "mymod_second"
+        local_modules = tmp_path / "local" / ".lola" / "modules"
+        registry = InstallationRegistry(tmp_path / "installed.yml")
+
+        def copy_then_add_conflict(source: Module, destination: Path) -> Path:
+            local_path = real_copy(source, destination)
+            prefixed_link.symlink_to(external, target_is_directory=True)
+            return local_path
+
+        with (
+            mock.patch("lola.targets.get_target", return_value=ClaudeCodeTarget()),
+            mock.patch("lola.targets.install.is_interactive", return_value=True),
+            mock.patch("lola.targets.install.click.confirm", side_effect=[False, True]),
+            mock.patch(
+                "lola.targets.install.copy_module_to_local",
+                side_effect=copy_then_add_conflict,
+            ),
+            pytest.raises(InstallationError, match="Symlink conflict for skill"),
+        ):
+            install_to_assistant(
+                module=module,
+                assistant="claude-code",
+                scope="project",
+                project_path=str(project),
+                local_modules=local_modules,
+                registry=registry,
+                on_symlink_conflict="error",
+            )
+
+        assert not (skills_dir / "first").exists()
+        assert (skills_dir / "second" / "SKILL.md").read_text() == "keep existing"
+        assert prefixed_link.is_symlink()
+        assert (external / "SKILL.md").read_text() == "keep external"
+        assert not (local_modules / "mymod").exists()
+        assert registry.find("mymod") == []
+
     @pytest.mark.parametrize("policy", ["skip", "error"])
     def test_managed_policies_preserve_file_symlink(
         self,
@@ -879,6 +1114,107 @@ class TestOpenCodeInstructionsSymlink:
 
         assert external.read_text() == "external instructions"
 
+    def test_replace_preserves_instruction_symlink_when_context_is_missing(
+        self, tmp_path: Path
+    ) -> None:
+        """Validate append-context inputs before unlinking the destination."""
+        from lola.targets.opencode import OpenCodeTarget
+        from lola.targets.install import _install_instructions
+
+        project = tmp_path / "project"
+        project.mkdir()
+        target = OpenCodeTarget()
+        instructions_dest = target.get_instructions_path(str(project))
+        external = tmp_path / "external.md"
+        external.write_text("external instructions")
+        instructions_dest.symlink_to(external)
+        module = self._make_module(tmp_path)
+
+        installed = _install_instructions(
+            target,
+            module,
+            module.path,
+            str(project),
+            append_context=["missing-context.md"],
+            on_symlink_conflict="replace",
+        )
+
+        assert installed is False
+        assert instructions_dest.is_symlink()
+        assert external.read_text() == "external instructions"
+
+    def test_replace_preserves_instruction_symlink_when_context_is_blank(
+        self, tmp_path: Path
+    ) -> None:
+        from lola.targets.opencode import OpenCodeTarget
+        from lola.targets.install import _install_instructions
+
+        project = tmp_path / "project"
+        project.mkdir()
+        target = OpenCodeTarget()
+        instructions_dest = target.get_instructions_path(str(project))
+        external = tmp_path / "external.md"
+        external.write_text("external instructions")
+        instructions_dest.symlink_to(external)
+        module = self._make_module(tmp_path)
+
+        installed = _install_instructions(
+            target,
+            module,
+            module.path,
+            str(project),
+            append_context=[" \t "],
+            on_symlink_conflict="replace",
+        )
+
+        assert installed is False
+        assert instructions_dest.is_symlink()
+        assert external.read_text() == "external instructions"
+
+    def test_full_install_preflights_instruction_error_before_skills(
+        self, tmp_path: Path
+    ) -> None:
+        """OpenCode AGENTS.md error conflicts stop before skill writes."""
+        from lola.exceptions import InstallationError
+        from lola.targets.opencode import OpenCodeTarget
+
+        project = tmp_path / "project"
+        project.mkdir()
+        target = OpenCodeTarget()
+        external = tmp_path / "external.md"
+        external.write_text("external instructions")
+        instructions_dest = target.get_instructions_path(str(project))
+        instructions_dest.symlink_to(external)
+
+        module_dir = tmp_path / "modules" / "mymod"
+        skill_dir = module_dir / "skills" / "skill1"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text("module skill")
+        (module_dir / "AGENTS.md").write_text("module instructions")
+        module = Module.from_path(module_dir)
+        assert module is not None
+        assert module.skills == ["skill1"]
+
+        registry = InstallationRegistry(tmp_path / "installed.yml")
+        with pytest.raises(
+            InstallationError, match="Symlink conflict for instructions"
+        ):
+            install_to_assistant(
+                module=module,
+                assistant="opencode",
+                scope="project",
+                project_path=str(project),
+                local_modules=tmp_path / "local-modules",
+                registry=registry,
+                on_symlink_conflict="error",
+            )
+
+        skill_output = target.get_skill_path(str(project)) / "skill1"
+        assert not skill_output.exists()
+        assert registry.find(module.name) == []
+        assert instructions_dest.is_symlink()
+        assert external.read_text() == "external instructions"
+
     @pytest.mark.parametrize("policy", ["replace", "skip", "error"])
     def test_symlinked_parent_is_rejected_for_every_policy(
         self, tmp_path: Path, policy: Literal["replace", "skip", "error"]
@@ -906,6 +1242,755 @@ class TestOpenCodeInstructionsSymlink:
 
         assert project_link.is_symlink()
         assert external_instructions.read_text() == "external instructions"
+
+
+class TestInstallSymlinkPreflight:
+    """Cross-resource symlink checks happen before installation writes."""
+
+    @pytest.mark.parametrize("resource", ["command", "agent", "mcp"])
+    @pytest.mark.parametrize("policy", ["replace", "skip", "error"])
+    def test_resource_leaf_symlink_obeys_policy(
+        self,
+        tmp_path: Path,
+        resource: Literal["command", "agent", "mcp"],
+        policy: Literal["replace", "skip", "error"],
+    ) -> None:
+        from lola.exceptions import InstallationError
+        from lola.targets.claude_code import ClaudeCodeTarget
+
+        module_dir = tmp_path / "module"
+        if resource == "command":
+            resource_source = module_dir / "commands" / "review.md"
+            resource_source.parent.mkdir(parents=True)
+            resource_source.write_text(
+                "---\ndescription: review\n---\n\nReview command\n"
+            )
+        elif resource == "agent":
+            resource_source = module_dir / "agents" / "reviewer.md"
+            resource_source.parent.mkdir(parents=True)
+            resource_source.write_text(
+                "---\ndescription: reviewer\n---\n\nReview agent\n"
+            )
+        else:
+            module_dir.mkdir()
+            (module_dir / "mcps.json").write_text(
+                '{"mcpServers":{"test-server":{"command":"python"}}}'
+            )
+        module = Module.from_path(module_dir)
+        assert module is not None
+
+        project = tmp_path / "project"
+        project.mkdir()
+        target = ClaudeCodeTarget()
+        if resource == "command":
+            destination = target.get_command_path(str(project)) / "review.md"
+        elif resource == "agent":
+            destination = target.get_agent_path(str(project)) / "reviewer.md"
+        else:
+            destination = target.get_mcp_path(str(project))
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        external = tmp_path / "external-resource"
+        external.write_text("external content")
+        destination.symlink_to(external)
+        registry = InstallationRegistry(tmp_path / "installed.yml")
+
+        if policy == "error":
+            with pytest.raises(InstallationError, match="Symlink conflict"):
+                install_to_assistant(
+                    module=module,
+                    assistant="claude-code",
+                    scope="project",
+                    project_path=str(project),
+                    local_modules=tmp_path / "local-modules",
+                    registry=registry,
+                    on_symlink_conflict=policy,
+                )
+            assert destination.is_symlink()
+            assert registry.find(module.name) == []
+        else:
+            installed_count = install_to_assistant(
+                module=module,
+                assistant="claude-code",
+                scope="project",
+                project_path=str(project),
+                local_modules=tmp_path / "local-modules",
+                registry=registry,
+                on_symlink_conflict=policy,
+            )
+            if policy == "skip":
+                assert installed_count == 0
+                assert destination.is_symlink()
+                assert registry.find(module.name) == []
+            else:
+                assert installed_count == 1
+                assert not destination.is_symlink()
+                assert destination.exists()
+                assert registry.find(module.name)
+
+        assert external.read_text() == "external content"
+
+    def test_gemini_instruction_error_preflights_before_command_write(
+        self, tmp_path: Path
+    ) -> None:
+        from lola.exceptions import InstallationError
+        from lola.targets.gemini import GeminiTarget
+
+        module_dir = tmp_path / "modules" / "gemini-command-instructions"
+        (module_dir / "commands").mkdir(parents=True)
+        (module_dir / "commands" / "review.md").write_text(
+            "---\ndescription: review\n---\n\nReview command\n"
+        )
+        (module_dir / "AGENTS.md").write_text("module instructions")
+        module = Module.from_path(module_dir)
+        assert module is not None
+        assert module.skills == []
+        assert module.commands == ["review"]
+
+        project = tmp_path / "project"
+        project.mkdir()
+        external = tmp_path / "external-gemini.md"
+        external.write_text("external instructions")
+        target = GeminiTarget()
+        instructions_dest = target.get_instructions_path(str(project))
+        instructions_dest.symlink_to(external)
+        registry = InstallationRegistry(tmp_path / "installed.yml")
+
+        with pytest.raises(InstallationError, match="Symlink conflict"):
+            install_to_assistant(
+                module=module,
+                assistant="gemini-cli",
+                scope="project",
+                project_path=str(project),
+                local_modules=tmp_path / "local-modules",
+                registry=registry,
+                on_symlink_conflict="error",
+            )
+
+        command_dest = target.get_command_path(
+            str(project)
+        ) / target.get_command_filename(module.name, "review")
+        assert not command_dest.exists()
+        assert registry.find(module.name) == []
+        assert instructions_dest.is_symlink()
+        assert external.read_text() == "external instructions"
+
+
+class TestClaudeInstructionsSymlink:
+    """Independent Claude CLAUDE.md output observes the conflict policy."""
+
+    @pytest.mark.parametrize("policy", ["skip", "error"])
+    def test_claude_instruction_symlink_obeys_policy(
+        self, tmp_path: Path, policy: Literal["skip", "error"]
+    ) -> None:
+        from lola.exceptions import InstallationError
+        from lola.targets.claude_code import ClaudeCodeTarget
+        from lola.targets.install import _install_instructions
+
+        module_dir = tmp_path / "module"
+        module_dir.mkdir()
+        (module_dir / "AGENTS.md").write_text("module instructions")
+        module = Module.from_path(module_dir)
+        assert module is not None
+
+        project = tmp_path / "project"
+        project.mkdir()
+        target = ClaudeCodeTarget()
+        instructions_dest = target.get_instructions_path(str(project))
+        external = tmp_path / "external-claude.md"
+        external.write_text("external instructions")
+        instructions_dest.symlink_to(external)
+
+        if policy == "error":
+            with pytest.raises(
+                InstallationError, match="Symlink conflict for instructions"
+            ):
+                _install_instructions(
+                    target,
+                    module,
+                    module.path,
+                    str(project),
+                    on_symlink_conflict=policy,
+                )
+        else:
+            assert (
+                _install_instructions(
+                    target,
+                    module,
+                    module.path,
+                    str(project),
+                    on_symlink_conflict=policy,
+                )
+                is False
+            )
+
+        assert instructions_dest.is_symlink()
+        assert external.read_text() == "external instructions"
+
+
+class TestFollowupSymlinkPreflight:
+    """Regression coverage for actual leaf and auxiliary write paths."""
+
+    @pytest.mark.parametrize("policy", ["replace", "skip", "error"])
+    def test_cursor_instruction_leaf_symlink_obeys_policy(
+        self, tmp_path: Path, policy: Literal["replace", "skip", "error"]
+    ) -> None:
+        from lola.exceptions import InstallationError
+        from lola.targets.cursor import CursorTarget
+
+        module_dir = tmp_path / "modules" / "cursor-module"
+        module_dir.mkdir(parents=True)
+        (module_dir / "AGENTS.md").write_text("cursor module instructions")
+        module = Module.from_path(module_dir)
+        assert module is not None
+
+        project = tmp_path / "project"
+        project.mkdir()
+        target = CursorTarget()
+        rules_dir = target.get_instructions_path(str(project))
+        rules_dir.mkdir(parents=True)
+        instructions_file = target.get_instructions_destination_path(
+            str(project), module.name
+        )
+        external = tmp_path / "external-cursor-instructions.mdc"
+        external.write_text("external cursor instructions")
+        instructions_file.symlink_to(external)
+        registry = InstallationRegistry(tmp_path / "installed.yml")
+        local_modules = tmp_path / "local-modules"
+
+        if policy == "error":
+            with pytest.raises(InstallationError, match="Symlink conflict"):
+                install_to_assistant(
+                    module=module,
+                    assistant="cursor",
+                    scope="project",
+                    project_path=str(project),
+                    local_modules=local_modules,
+                    registry=registry,
+                    on_symlink_conflict=policy,
+                )
+            assert instructions_file.is_symlink()
+            assert not (local_modules / module.name).exists()
+            assert registry.find(module.name) == []
+        else:
+            installed_count = install_to_assistant(
+                module=module,
+                assistant="cursor",
+                scope="project",
+                project_path=str(project),
+                local_modules=local_modules,
+                registry=registry,
+                on_symlink_conflict=policy,
+            )
+            if policy == "skip":
+                assert installed_count == 0
+                assert instructions_file.is_symlink()
+                assert registry.find(module.name) == []
+            else:
+                assert installed_count == 1
+                assert not instructions_file.is_symlink()
+                assert "cursor module instructions" in instructions_file.read_text()
+                assert registry.find(module.name)
+
+        assert external.read_text() == "external cursor instructions"
+
+    @pytest.mark.parametrize("policy", ["replace", "skip", "error"])
+    def test_project_lola_symlink_blocks_plugin_data_before_any_write(
+        self, tmp_path: Path, policy: Literal["replace", "skip", "error"]
+    ) -> None:
+        from lola.exceptions import InstallationError
+        from lola.targets.claude_code import ClaudeCodeTarget
+
+        module_dir = tmp_path / "modules" / "plugin-with-skill-and-mcp"
+        skill_dir = module_dir / "skills" / "skill1"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\ndescription: test skill\n---\n\n# Test skill\n"
+        )
+        (module_dir / "mcps.json").write_text(
+            '{"mcpServers":{"test-server":{"command":"python"}}}'
+        )
+        module = Module.from_path(module_dir)
+        assert module is not None
+        module.mcps_data = {"test-server": {"type": "stdio", "command": "python"}}
+
+        project = tmp_path / "project"
+        project.mkdir()
+        external_lola = tmp_path / "external-lola"
+        (project / ".lola").symlink_to(external_lola, target_is_directory=True)
+        target = ClaudeCodeTarget()
+        registry = InstallationRegistry(tmp_path / "installed.yml")
+        local_modules = tmp_path / "local-modules"
+
+        with pytest.raises(InstallationError, match="symlinked parent"):
+            install_to_assistant(
+                module=module,
+                assistant="claude-code",
+                scope="project",
+                project_path=str(project),
+                local_modules=local_modules,
+                registry=registry,
+                on_symlink_conflict=policy,
+            )
+
+        assert (project / ".lola").is_symlink()
+        assert not external_lola.exists()
+        assert not (external_lola / "plugin-data" / module.name).exists()
+        assert not (target.get_skill_path(str(project)) / "skill1").exists()
+        assert not (local_modules / module.name).exists()
+        assert registry.find(module.name) == []
+
+    @pytest.mark.parametrize("policy", ["replace", "skip", "error"])
+    def test_plugin_data_leaf_symlink_obeys_policy(
+        self, tmp_path: Path, policy: Literal["replace", "skip", "error"]
+    ) -> None:
+        from lola.exceptions import InstallationError
+        from lola.targets.claude_code import ClaudeCodeTarget
+
+        module_dir = tmp_path / "modules" / "plugin-data-link"
+        module_dir.mkdir(parents=True)
+        (module_dir / "mcps.json").write_text(
+            '{"mcpServers":{"test-server":{"command":"python"}}}'
+        )
+        module = Module.from_path(module_dir)
+        assert module is not None
+        module.mcps_data = {
+            "test-server": {
+                "type": "stdio",
+                "command": "python",
+                "env": {"PLUGIN_TEST_DATA": "${PLUGIN_DATA}/config.json"},
+            }
+        }
+
+        project = tmp_path / "project"
+        plugin_data_parent = project / ".lola" / "plugin-data"
+        plugin_data_parent.mkdir(parents=True)
+        plugin_data_link = plugin_data_parent / module.name
+        external_data = tmp_path / "external-plugin-data"
+        external_data.mkdir()
+        marker = external_data / "keep.txt"
+        marker.write_text("external data stays unchanged")
+        plugin_data_link.symlink_to(external_data, target_is_directory=True)
+
+        target = ClaudeCodeTarget()
+        mcp_config = target.get_mcp_path(str(project))
+        registry = InstallationRegistry(tmp_path / "installed.yml")
+        local_modules = tmp_path / "local-modules"
+
+        if policy == "error":
+            with pytest.raises(InstallationError, match="Symlink conflict"):
+                install_to_assistant(
+                    module=module,
+                    assistant="claude-code",
+                    scope="project",
+                    project_path=str(project),
+                    local_modules=local_modules,
+                    registry=registry,
+                    on_symlink_conflict=policy,
+                )
+            assert not (local_modules / module.name).exists()
+            assert registry.find(module.name) == []
+            assert not mcp_config.exists()
+        else:
+            installed_count = install_to_assistant(
+                module=module,
+                assistant="claude-code",
+                scope="project",
+                project_path=str(project),
+                local_modules=local_modules,
+                registry=registry,
+                on_symlink_conflict=policy,
+            )
+            if policy == "skip":
+                assert installed_count == 0
+                assert plugin_data_link.is_symlink()
+                assert registry.find(module.name) == []
+                assert not mcp_config.exists()
+            else:
+                assert installed_count == 1
+                assert not plugin_data_link.is_symlink()
+                assert plugin_data_link.is_dir()
+                assert str(plugin_data_link) in mcp_config.read_text()
+                assert registry.find(module.name)
+
+        assert marker.read_text() == "external data stays unchanged"
+        assert list(external_data.iterdir()) == [marker]
+
+    def test_renamed_command_symlink_is_preflighted_before_skill_write(
+        self, tmp_path: Path
+    ) -> None:
+        from lola.exceptions import InstallationError
+        from lola.targets.claude_code import ClaudeCodeTarget
+
+        module_dir = tmp_path / "modules" / "rename-module"
+        skill_dir = module_dir / "skills" / "skill1"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\ndescription: test skill\n---\n\n# Test skill\n"
+        )
+        commands_dir = module_dir / "commands"
+        commands_dir.mkdir()
+        (commands_dir / "review.md").write_text(
+            "---\ndescription: review command\n---\n\nReview.\n"
+        )
+        module = Module.from_path(module_dir)
+        assert module is not None
+
+        project = tmp_path / "project"
+        project.mkdir()
+        target = ClaudeCodeTarget()
+        command_dir = target.get_command_path(str(project))
+        command_dir.mkdir(parents=True)
+        original_command = command_dir / target.get_command_filename(
+            module.name, "review"
+        )
+        original_command.write_text("existing command")
+        renamed_command = command_dir / target.get_command_filename(
+            module.name, "renamed-review"
+        )
+        external = tmp_path / "external-command.md"
+        external.write_text("external command")
+        renamed_command.symlink_to(external)
+        registry = InstallationRegistry(tmp_path / "installed.yml")
+        local_modules = tmp_path / "local-modules"
+
+        with (
+            patch("lola.targets.install.is_interactive", return_value=True),
+            patch(
+                "lola.targets.install.prompt_command_conflict",
+                return_value=("rename", "renamed-review"),
+            ),
+            pytest.raises(InstallationError, match="Symlink conflict"),
+        ):
+            install_to_assistant(
+                module=module,
+                assistant="claude-code",
+                scope="project",
+                project_path=str(project),
+                local_modules=local_modules,
+                registry=registry,
+                on_symlink_conflict="error",
+            )
+
+        assert not (target.get_skill_path(str(project)) / "skill1").exists()
+        assert original_command.read_text() == "existing command"
+        assert renamed_command.is_symlink()
+        assert external.read_text() == "external command"
+        assert not (local_modules / module.name).exists()
+        assert registry.find(module.name) == []
+
+    @pytest.mark.parametrize("policy", ["replace", "skip", "error"])
+    def test_command_sidecar_symlink_obeys_policy_before_main_write(
+        self, tmp_path: Path, policy: Literal["replace", "skip", "error"]
+    ) -> None:
+        from lola.exceptions import InstallationError
+        from lola.targets.claude_code import ClaudeCodeTarget
+
+        module_dir = tmp_path / "modules" / "sidecar-module"
+        skill_dir = module_dir / "skills" / "skill1"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\ndescription: test skill\n---\n\n# Test skill\n"
+        )
+        commands_dir = module_dir / "commands"
+        sidecar_source = commands_dir / "deploy"
+        sidecar_source.mkdir(parents=True)
+        (commands_dir / "deploy.md").write_text(
+            "---\ndescription: deploy command\n---\n\nDeploy.\n"
+        )
+        (sidecar_source / "step.md").write_text("deployment step")
+        module = Module.from_path(module_dir)
+        assert module is not None
+
+        project = tmp_path / "project"
+        project.mkdir()
+        target = ClaudeCodeTarget()
+        command_dir = target.get_command_path(str(project))
+        command_dir.mkdir(parents=True)
+        main_destination = command_dir / target.get_command_filename(
+            module.name, "deploy"
+        )
+        sidecar_destination = command_dir / main_destination.stem
+        external_sidecar = tmp_path / "external-sidecar"
+        external_sidecar.mkdir()
+        marker = external_sidecar / "keep.txt"
+        marker.write_text("external sidecar stays unchanged")
+        sidecar_destination.symlink_to(external_sidecar, target_is_directory=True)
+        registry = InstallationRegistry(tmp_path / "installed.yml")
+        local_modules = tmp_path / "local-modules"
+
+        if policy == "error":
+            with pytest.raises(InstallationError, match="command sidecar"):
+                install_to_assistant(
+                    module=module,
+                    assistant="claude-code",
+                    scope="project",
+                    project_path=str(project),
+                    local_modules=local_modules,
+                    registry=registry,
+                    on_symlink_conflict=policy,
+                )
+            assert not main_destination.exists()
+            assert sidecar_destination.is_symlink()
+            assert not (target.get_skill_path(str(project)) / "skill1").exists()
+            assert not (local_modules / module.name).exists()
+            assert registry.find(module.name) == []
+        else:
+            installed_count = install_to_assistant(
+                module=module,
+                assistant="claude-code",
+                scope="project",
+                project_path=str(project),
+                local_modules=local_modules,
+                registry=registry,
+                on_symlink_conflict=policy,
+            )
+            if policy == "skip":
+                assert installed_count == 1
+                assert not main_destination.exists()
+                assert sidecar_destination.is_symlink()
+                assert registry.find(module.name)[0].skills == ["skill1"]
+            else:
+                assert installed_count == 2
+                assert main_destination.exists()
+                assert not sidecar_destination.is_symlink()
+                assert (sidecar_destination / "step.md").read_text() == (
+                    "deployment step"
+                )
+                assert registry.find(module.name)[0].commands == ["deploy"]
+
+        assert marker.read_text() == "external sidecar stays unchanged"
+        assert list(external_sidecar.iterdir()) == [marker]
+
+    def test_renamed_agent_symlink_is_preflighted_before_skill_write(
+        self, tmp_path: Path
+    ) -> None:
+        from lola.exceptions import InstallationError
+        from lola.targets.claude_code import ClaudeCodeTarget
+
+        module_dir = tmp_path / "modules" / "agent-rename-module"
+        skill_dir = module_dir / "skills" / "skill1"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\ndescription: test skill\n---\n\n# Test skill\n"
+        )
+        agents_dir = module_dir / "agents"
+        agents_dir.mkdir()
+        (agents_dir / "review.md").write_text(
+            "---\ndescription: review agent\n---\n\nReview the change.\n"
+        )
+        module = Module.from_path(module_dir)
+        assert module is not None
+        assert module.agents == ["review"]
+
+        project = tmp_path / "project"
+        project.mkdir()
+        target = ClaudeCodeTarget()
+        agent_dir = target.get_agent_path(str(project))
+        agent_dir.mkdir(parents=True)
+        original_agent = agent_dir / target.get_agent_filename(module.name, "review")
+        original_agent.write_text("existing agent")
+        renamed_agent = agent_dir / target.get_agent_filename(
+            module.name, "renamed-review"
+        )
+        external = tmp_path / "external-agent.md"
+        external.write_text("external agent")
+        renamed_agent.symlink_to(external)
+        registry = InstallationRegistry(tmp_path / "installed.yml")
+        local_modules = tmp_path / "local-modules"
+
+        with (
+            patch("lola.targets.install.is_interactive", return_value=True),
+            patch(
+                "lola.targets.install.prompt_agent_conflict",
+                return_value=("rename", "renamed-review"),
+            ),
+            pytest.raises(InstallationError, match="Symlink conflict for agent"),
+        ):
+            install_to_assistant(
+                module=module,
+                assistant="claude-code",
+                scope="project",
+                project_path=str(project),
+                local_modules=local_modules,
+                registry=registry,
+                on_symlink_conflict="error",
+            )
+
+        assert not (target.get_skill_path(str(project)) / "skill1").exists()
+        assert original_agent.read_text() == "existing agent"
+        assert renamed_agent.is_symlink()
+        assert external.read_text() == "external agent"
+        assert not (local_modules / module.name).exists()
+        assert registry.find(module.name) == []
+
+    def test_dynamic_command_symlink_conflict_prevents_any_write(
+        self, tmp_path: Path
+    ) -> None:
+        from lola.exceptions import InstallationError
+        from lola.targets.claude_code import ClaudeCodeTarget
+        from lola.targets.install import copy_module_to_local as real_copy
+
+        module_dir = tmp_path / "modules" / "dynamic-command-module"
+        skill_dir = module_dir / "skills" / "skill1"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\ndescription: test skill\n---\n\n# Test skill\n"
+        )
+        commands_dir = module_dir / "commands"
+        commands_dir.mkdir()
+        for command in ("first", "second"):
+            (commands_dir / f"{command}.md").write_text(
+                f"---\ndescription: {command}\n---\n\n{command}\n"
+            )
+        module = Module.from_path(module_dir)
+        assert module is not None
+
+        project = tmp_path / "project"
+        project.mkdir()
+        target = ClaudeCodeTarget()
+        command_dir = target.get_command_path(str(project))
+        assert command_dir is not None
+        second_command = command_dir / target.get_command_filename(
+            module.name, "second"
+        )
+        external = tmp_path / "external-command.md"
+        external.write_text("external command")
+        local_modules = tmp_path / "local-modules"
+        registry = InstallationRegistry(tmp_path / "installed.yml")
+
+        def copy_then_add_conflict(source: Module, destination: Path) -> Path:
+            local_path = real_copy(source, destination)
+            command_dir.mkdir(parents=True, exist_ok=True)
+            second_command.symlink_to(external)
+            return local_path
+
+        with (
+            patch(
+                "lola.targets.install.copy_module_to_local",
+                side_effect=copy_then_add_conflict,
+            ),
+            pytest.raises(InstallationError, match="Symlink conflict for command"),
+        ):
+            install_to_assistant(
+                module=module,
+                assistant="claude-code",
+                scope="project",
+                project_path=str(project),
+                local_modules=local_modules,
+                registry=registry,
+                on_symlink_conflict="error",
+            )
+
+        assert not (target.get_skill_path(str(project)) / "skill1").exists()
+        assert not (
+            command_dir / target.get_command_filename(module.name, "first")
+        ).exists()
+        assert second_command.is_symlink()
+        assert external.read_text() == "external command"
+        assert not (local_modules / module.name).exists()
+        assert registry.find(module.name) == []
+
+    @pytest.mark.parametrize("policy", ["skip", "error"])
+    def test_local_module_leaf_symlink_obeys_policy(
+        self, tmp_path: Path, policy: Literal["skip", "error"]
+    ) -> None:
+        from lola.exceptions import InstallationError
+        from lola.targets.claude_code import ClaudeCodeTarget
+
+        module_dir = tmp_path / "modules" / "local-link-module"
+        skill_dir = module_dir / "skills" / "skill1"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text("module skill")
+        module = Module.from_path(module_dir)
+        assert module is not None
+
+        project = tmp_path / "project"
+        project.mkdir()
+        local_modules = tmp_path / "local-modules"
+        local_modules.mkdir()
+        external = tmp_path / "external-module"
+        external.mkdir()
+        marker = external / "keep.txt"
+        marker.write_text("external module")
+        local_module_link = local_modules / module.name
+        local_module_link.symlink_to(external, target_is_directory=True)
+        registry = InstallationRegistry(tmp_path / "installed.yml")
+        target = ClaudeCodeTarget()
+
+        if policy == "error":
+            with pytest.raises(InstallationError, match="local module copy"):
+                install_to_assistant(
+                    module=module,
+                    assistant="claude-code",
+                    scope="project",
+                    project_path=str(project),
+                    local_modules=local_modules,
+                    registry=registry,
+                    on_symlink_conflict=policy,
+                )
+        else:
+            installed_count = install_to_assistant(
+                module=module,
+                assistant="claude-code",
+                scope="project",
+                project_path=str(project),
+                local_modules=local_modules,
+                registry=registry,
+                on_symlink_conflict=policy,
+            )
+            assert installed_count == 0
+
+        assert local_module_link.is_symlink()
+        assert marker.read_text() == "external module"
+        assert not (target.get_skill_path(str(project)) / "skill1").exists()
+        assert registry.find(module.name) == []
+
+    def test_skill_only_install_rejects_lola_symlink_for_module_copy(
+        self, tmp_path: Path
+    ) -> None:
+        from lola.exceptions import InstallationError
+        from lola.targets.claude_code import ClaudeCodeTarget
+
+        module_dir = tmp_path / "modules" / "skill-only-module"
+        skill_dir = module_dir / "skills" / "skill1"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\ndescription: test skill\n---\n\n# Test skill\n"
+        )
+        module = Module.from_path(module_dir)
+        assert module is not None
+        assert not module.commands and not module.agents and not module.mcps
+
+        project = tmp_path / "project"
+        project.mkdir()
+        external_lola = tmp_path / "external-lola"
+        external_lola.mkdir()
+        marker = external_lola / "keep.txt"
+        marker.write_text("external Lola data stays unchanged")
+        (project / ".lola").symlink_to(external_lola, target_is_directory=True)
+        target = ClaudeCodeTarget()
+        registry = InstallationRegistry(tmp_path / "installed.yml")
+        local_modules = project / ".lola" / "modules"
+
+        with pytest.raises(
+            InstallationError, match="local module copy.*symlinked parent"
+        ):
+            install_to_assistant(
+                module=module,
+                assistant="claude-code",
+                scope="project",
+                project_path=str(project),
+                local_modules=local_modules,
+                registry=registry,
+                on_symlink_conflict="replace",
+            )
+
+        assert (project / ".lola").is_symlink()
+        assert list(external_lola.iterdir()) == [marker]
+        assert marker.read_text() == "external Lola data stays unchanged"
+        assert not (target.get_skill_path(str(project)) / "skill1").exists()
+        assert not (local_modules / module.name).exists()
+        assert registry.find(module.name) == []
 
 
 class TestRunInstallHook:

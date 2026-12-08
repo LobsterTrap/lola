@@ -208,6 +208,53 @@ class TestInstallCmd:
         assert skill_link.is_symlink()
         assert external.read_text() == "external managed skill"
 
+    def test_opencode_parent_symlink_aborts_all_resources_with_nonzero_exit(
+        self, cli_runner, mock_lola_home, tmp_path
+    ):
+        module_dir = mock_lola_home["modules"] / "opencode-parent-link"
+        (module_dir / "skills" / "skill1").mkdir(parents=True)
+        (module_dir / "skills" / "skill1" / "SKILL.md").write_text(
+            "---\ndescription: test\n---\n\nSkill content\n"
+        )
+        (module_dir / "commands").mkdir()
+        (module_dir / "commands" / "review.md").write_text(
+            "---\ndescription: test\n---\n\nReview command\n"
+        )
+        (module_dir / "agents").mkdir()
+        (module_dir / "agents" / "reviewer.md").write_text(
+            "---\nname: reviewer\ndescription: test\n---\n\nReview agent\n"
+        )
+        (module_dir / "mcps.json").write_text(
+            '{"mcpServers":{"example":{"command":"echo","args":["ok"]}}}'
+        )
+        (module_dir / "AGENTS.md").write_text("module instructions")
+
+        project = tmp_path / "project"
+        project.mkdir()
+        external = tmp_path / "external-opencode"
+        external.mkdir()
+        (project / ".opencode").symlink_to(external, target_is_directory=True)
+
+        result = cli_runner.invoke(
+            install_cmd,
+            [
+                module_dir.name,
+                "-a",
+                "opencode",
+                "--on-symlink-conflict",
+                "replace",
+                str(project),
+            ],
+        )
+
+        assert result.exit_code == 1, result.output
+        assert "symlinked parent" in result.output.lower()
+        assert list(external.iterdir()) == []
+        assert not (project / "opencode.json").exists()
+        assert not (project / "AGENTS.md").exists()
+        registry = InstallationRegistry(mock_lola_home["installed"])
+        assert registry.find(module_dir.name) == []
+
     def test_install_missing_module(self, cli_runner, tmp_path):
         """Fail when module not found."""
         modules_dir = tmp_path / ".lola" / "modules"
