@@ -178,8 +178,12 @@ class TestInstallHooksOnce:
         log_posix = log_file.as_posix()
         self._create_module_with_hooks(
             modules_dir,
-            pre_body=f'#!/bin/bash\necho "$LOLA_HOOK:$LOLA_ASSISTANT" >> "{log_posix}"\n',
-            post_body=f'#!/bin/bash\necho "$LOLA_HOOK:$LOLA_ASSISTANT" >> "{log_posix}"\n',
+            pre_body=(
+                f'#!/bin/bash\necho "$LOLA_HOOK:$LOLA_ASSISTANT" >> "{log_posix}"\n'
+            ),
+            post_body=(
+                f'#!/bin/bash\necho "$LOLA_HOOK:$LOLA_ASSISTANT" >> "{log_posix}"\n'
+            ),
         )
         proj = tmp_path / "proj"
         proj.mkdir()
@@ -262,7 +266,10 @@ class TestInstallHooksOnce:
                 return_value=local_modules,
             ),
             patch("lola.cli.install._run_install_hook", side_effect=fake_hook),
-            patch("lola.cli.install.install_to_assistant", side_effect=fake_install),
+            patch(
+                "lola.cli.install.install_to_assistant",
+                side_effect=fake_install,
+            ),
         ):
             result = cli_runner.invoke(
                 install_cmd,
@@ -392,7 +399,13 @@ class TestInstallHooksOnce:
         ):
             result = cli_runner.invoke(
                 install_cmd,
-                ["demo", str(proj), "--pre-install", "scripts/pre.sh", "--hooks-once"],
+                [
+                    "demo",
+                    str(proj),
+                    "--pre-install",
+                    "scripts/pre.sh",
+                    "--hooks-once",
+                ],
             )
 
         assert result.exit_code == 1
@@ -441,6 +454,43 @@ class TestInstallHooksOnce:
         assert "Warning: post-install hook failed" in result.output
         assert "Installation completed but post-install hook failed" in result.output
 
+    def test_hooks_once_in_user_scope(self, cli_runner, tmp_path, monkeypatch):
+        """Without a project, hooks run in the current directory."""
+        modules_dir = tmp_path / "modules"
+        self._create_module_with_hooks(
+            modules_dir,
+            pre_body="#!/bin/bash\necho pre >> hooks.log\n",
+            post_body="#!/bin/bash\necho post >> hooks.log\n",
+        )
+        reg = InstallationRegistry(tmp_path / "installed.yml")
+        cwd = tmp_path / "cwd"
+        cwd.mkdir()
+        monkeypatch.chdir(cwd)
+
+        with (
+            patch("lola.cli.install.MODULES_DIR", modules_dir),
+            patch("lola.cli.install.ensure_lola_dirs"),
+            patch("lola.cli.install.get_registry", return_value=reg),
+            patch("lola.cli.install.is_interactive", return_value=False),
+            patch("lola.cli.install.install_to_assistant", return_value=1),
+        ):
+            result = cli_runner.invoke(
+                install_cmd,
+                [
+                    "demo",
+                    "--scope",
+                    "user",
+                    "--pre-install",
+                    "scripts/pre.sh",
+                    "--post-install",
+                    "scripts/post.sh",
+                    "--hooks-once",
+                ],
+            )
+
+        assert result.exit_code == 0, result.output
+        assert (cwd / "hooks.log").read_text().split() == ["pre", "post"]
+
     def test_hooks_once_no_hooks_skips_early_copy(self, cli_runner, tmp_path):
         """With --hooks-once and no hooks, no extra copy or hook run happens."""
         modules_dir = tmp_path / "modules"
@@ -469,13 +519,15 @@ class TestInstallHooksOnce:
         mock_hook.assert_not_called()
 
     def test_hooks_once_with_single_assistant(self, cli_runner, tmp_path):
-        """With -a and --hooks-once, hook still runs once with LOLA_ASSISTANT=all."""
+        """With -a, the hook runs once and gets LOLA_ASSISTANT=all."""
         modules_dir = tmp_path / "modules"
         log_file = tmp_path / "hooks.log"
         log_posix = log_file.as_posix()
         self._create_module_with_hooks(
             modules_dir,
-            pre_body=f'#!/bin/bash\necho "$LOLA_HOOK:$LOLA_ASSISTANT" >> "{log_posix}"\n',
+            pre_body=(
+                f'#!/bin/bash\necho "$LOLA_HOOK:$LOLA_ASSISTANT" >> "{log_posix}"\n'
+            ),
         )
         proj = tmp_path / "proj"
         proj.mkdir()
@@ -512,7 +564,7 @@ class TestInstallHooksOnce:
         assert mock_inst.call_args.args[9] is None
 
     def test_hooks_once_preserves_pre_install_artifacts(self, cli_runner, tmp_path):
-        """Files written to LOLA_MODULE_PATH by pre-install survive into installs."""
+        """Files that pre-install writes to the module are installed."""
         modules_dir = tmp_path / "modules"
         marker_log = tmp_path / "post_check.log"
         marker_log_posix = marker_log.as_posix()

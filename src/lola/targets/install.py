@@ -159,7 +159,7 @@ def _run_install_hook(
     try:
         result = subprocess.run(  # nosec B603 B607 - list args (no shell), bash from PATH is intentional
             ["bash", str(full_script_path)],
-            cwd=project_path,
+            cwd=project_path or None,  # user scope has no project
             env=env,
             text=True,
             timeout=300,
