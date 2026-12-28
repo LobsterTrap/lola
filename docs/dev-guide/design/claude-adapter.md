@@ -1,5 +1,8 @@
 # Claude Code Adapter
 
+> **Deprecated**: This designs a deprecated ADR. Replaced by
+> [Module Formats](../../adr/module-formats.md).
+
 ----
 > 🦾 Written with LLM assistance [claude-opus-5]
 > 💪 Reviewed by a human before submission

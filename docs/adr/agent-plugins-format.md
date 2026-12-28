@@ -2,7 +2,7 @@
 
 **Status**: Accepted
 **Date**: 2026-08-13
-**Last Updated**: 2026-08-14
+**Last Updated**: 2026-12-28
 **Authors**: Lola maintainers
 **Reviewers**: Lola maintainers
 
@@ -21,41 +21,47 @@ other conformant clients.
 ## Decision
 
 Lola detects `plugin.json` at a module source root and adapts Agent Plugins 1.0
-into its existing `Module` installation contract. The manifest's `name` is the
-module identity. Lola validates the manifest locally without retrieving its
-schema and discovers skills and MCP servers only from their fixed portable
+into its existing `Module` installation contract, once, when the package is
+added to the cache (see [Module Formats](module-formats.md)); a Lola manifest
+in the same root takes precedence. The manifest's `name` is the module
+identity. Lola validates the manifest locally without retrieving its schema
+and discovers skills and MCP servers only from their fixed portable
 locations.
 
 Manifest validation follows the v1.0.0 closed schema: the canonical
-`$schema` value is required, unsupported versions are rejected before
-discovery, and unknown top-level fields are reported as warnings then
-ignored. Unknown extension namespaces are ignored without validating their
-contents, as the specification requires.
+`$schema` value is required (a `plugin.json` with any other value is not read
+as an Agent Plugins manifest, and Lola warns), and unknown top-level fields
+are reported as warnings then ignored. Unknown extension namespaces are
+ignored without validating their contents, as the specification requires.
 
 Lola owns the stable `dev.getlola` extension namespace. Commands, agents, and
 instructions emitted by Lola live under the top-level `dev.getlola/` directory
 and are declared by plugin-relative paths in the manifest extension object.
 
-Lola also reads `commands`, `agents`, and `instructions` path declarations from
-known client namespaces. In compatibility order, Lola checks:
+Lola also reads `commands`, `agents`, and `instructions` from known
+client namespaces, by path declaration, or for `commands` and `agents`
+from the namespace's default directory, and instructions from a
+namespace's `AGENTS.md` that no key declares (decided; not yet in
+lola-go). Each client namespace is routed to its own target only,
+including the `com.cursor.editor`, `com.github.copilot`, `com.openai`
+and `com.openai.codex` routes (decided; not yet in lola-go):
 
-1. `com.anthropic.claude`
-2. `com.anthropic.claude-code`
-3. `com.cursor.editor`
-4. `com.github.copilot`
-5. `com.google.gemini-cli`
-6. `com.openai`
-7. `com.openai.codex`
-8. `ai.opencode`
-9. `dev.getlola` (authoritative)
+- `com.anthropic.claude` and `com.anthropic.claude-code`: `claude-code`
+- `com.cursor.editor`: `cursor`
+- `com.github.copilot`: `copilot`
+- `com.openai` and `com.openai.codex`: `codex`
+- `com.google.gemini-cli`: `gemini-cli`
+- `ai.opencode`: `opencode`
+- `dev.getlola`: every target
 
 Unknown namespaces are ignored without validation, as required by Agent
-Plugins. When component names collide, later namespaces in this order win,
-so `dev.getlola` is authoritative. This collision precedence is Lola-specific:
-Agent Plugins 1.0 deliberately defines no cross-namespace precedence rules.
+Plugins. When component names collide, `dev.getlola` wins over a client
+namespace with a warning, and two client namespaces that give one target the
+same name are an error. These rules are Lola-specific: Agent Plugins 1.0
+deliberately defines no cross-namespace precedence rules.
 
-`lola mod init` emits the portable package root directly by default, without a
-native `module/` wrapper. The legacy layout remains available via
+`lola init` emits the portable package root directly by default, without a
+native `module/` wrapper. The native layout remains available via
 `--format lola`.
 
 ## Rationale
@@ -85,7 +91,7 @@ native Lola modules retain backward compatibility.
 - Lola must maintain compatibility mappings for client-owned namespaces.
 - Portable MCP paths and placeholders are never rewritten in the source
   package. Install and update operations rebase component paths onto the
-  project-local package copy; `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` are
+  installed package copy; `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` are
   expanded only when that copy is materialized, and the per-module
   `PLUGIN_DATA` directory is preserved across plugin updates.
 - `plugin.json.name` can differ from a repository name, so registry directories
@@ -111,12 +117,13 @@ native Lola modules retain backward compatibility.
 
 ## Implementation Notes
 
-The adapter lives in `src/lola/agent_plugins.py`. It resolves every component
-path against the resolved plugin root and rejects traversal, symlink, or
-junction escapes before constructing `Module` paths or invoking installation.
-The common `Module` model stores explicit component paths and normalized MCP
-data. Install and update operations rebase those paths onto the project-local
-package copy.
+The adapter lives in `internal/module`. It follows no symbolic link, but
+the copy into the cache has already replaced each link it accepts with the
+content the link names. The adapter refuses a declared component path that
+leaves the plugin root, before constructing `Module` paths or invoking
+installation. The common `Module` model stores explicit component paths and
+normalized MCP data. Install and update operations rebase those paths onto the
+installed package copy.
 
 ## References
 
