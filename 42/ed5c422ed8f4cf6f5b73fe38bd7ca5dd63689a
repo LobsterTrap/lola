@@ -1,0 +1,19 @@
+docs/adr/cli-verb-conventions.md
+  s_869be6e098dc67::t_58ae8f6d5ae7ba 195-197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "42ed5c422ed8f4cf6f5b73fe38bd7ca5dd63689a",
+  "prompts": {},
+  "sessions": {
+    "s_869be6e098dc67": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c49d7495-0945-4ba0-b467-b4e6c045e04f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
