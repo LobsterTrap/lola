@@ -1,0 +1,31 @@
+.specify/memory/constitution.md
+  s_869be6e098dc67::t_ed1aef923ca94a 60,126-128,192-193
+  s_869be6e098dc67::t_4f175250e5bc5e 85-88,124-125,149-150
+openspec/config.yaml
+  s_869be6e098dc67::t_713bf82a59049c 16-18,20-21
+docs/dev-guide/design/e2e-bdd.md
+  s_869be6e098dc67::t_deb8f947bcdec5 3-6
+docs/adr/spec-driven-development.md
+  s_869be6e098dc67::t_47e8da80e85ede 5,40
+  s_869be6e098dc67::t_39030ef2c6adb4 36-39
+.github/PULL_REQUEST_TEMPLATE.md
+  s_869be6e098dc67::t_94bce7cfa2c8bf 34
+AGENTS.md
+  s_869be6e098dc67::t_12f346700b430d 17-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "be0829bb34b89492482903263c2756d874e4d2c0",
+  "prompts": {},
+  "sessions": {
+    "s_869be6e098dc67": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c49d7495-0945-4ba0-b467-b4e6c045e04f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
