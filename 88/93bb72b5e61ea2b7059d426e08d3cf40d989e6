@@ -1,0 +1,24 @@
+.github/PULL_REQUEST_TEMPLATE.md
+  h_4db53f42b9be42 34
+.specify/memory/constitution.md
+  h_4db53f42b9be42 60,85-88,124-128,149-150,192-193
+AGENTS.md
+  h_4db53f42b9be42 17-22
+docs/adr/spec-driven-development.md
+  h_4db53f42b9be42 5,36-40
+docs/dev-guide/design/e2e-bdd.md
+  h_4db53f42b9be42 3-6
+openspec/config.yaml
+  h_4db53f42b9be42 16-18,20-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8893bb72b5e61ea2b7059d426e08d3cf40d989e6",
+  "prompts": {},
+  "humans": {
+    "h_4db53f42b9be42": {
+      "author": "Trevor Vaughan <peiriannydd@gmail.com>"
+    }
+  }
+}
