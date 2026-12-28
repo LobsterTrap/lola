@@ -1,0 +1,21 @@
+docs/adr/assistant-file-ownership.md
+  s_869be6e098dc67::t_31486254cd8405 4-6,11-28,32-136,140-153,159-165,169-186,190-226,230-240,244-248,250-252
+docs/dev-guide/design/assistant-file-ownership.md
+  s_869be6e098dc67::t_849049ec7f51c9 3-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d0720d5ffd253f12dd2b6329c2e99d760f844de9",
+  "prompts": {},
+  "sessions": {
+    "s_869be6e098dc67": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c49d7495-0945-4ba0-b467-b4e6c045e04f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
