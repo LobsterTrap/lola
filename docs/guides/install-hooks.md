@@ -33,6 +33,18 @@ modules:
       post-install: scripts/install-deps.sh
 ```
 
+## Run Hooks Once
+
+By default the hooks run once for each assistant. With `--hooks-once` they run
+once for the whole installation. The pre-install hook runs before the first
+assistant and the post-install hook after the last one:
+
+```bash
+lola install my-module --hooks-once
+```
+
+`LOLA_ASSISTANT` is `all` in this case.
+
 ## Hook Environment
 
 Scripts receive these environment variables:
@@ -41,9 +53,9 @@ Scripts receive these environment variables:
 |----------|-------------|
 | `LOLA_MODULE_NAME` | Module being installed |
 | `LOLA_MODULE_PATH` | Path to local module copy |
-| `LOLA_PROJECT_PATH` | Project installation directory |
-| `LOLA_ASSISTANT` | Target assistant (claude-code, cursor, etc.) |
-| `LOLA_SCOPE` | Installation scope (project) |
+| `LOLA_PROJECT_PATH` | Project installation directory (empty with `--scope user`) |
+| `LOLA_ASSISTANT` | Target assistant (claude-code, cursor, etc.) or `all` |
+| `LOLA_SCOPE` | Installation scope (project or user) |
 | `LOLA_HOOK` | Hook type (pre-install or post-install) |
 
 ## Example Hook Script

@@ -159,7 +159,7 @@ def _run_install_hook(
     try:
         result = subprocess.run(  # nosec B603 B607 - list args (no shell), bash from PATH is intentional
             ["bash", str(full_script_path)],
-            cwd=project_path,
+            cwd=project_path or None,  # user scope has no project
             env=env,
             text=True,
             timeout=300,
@@ -692,6 +692,7 @@ def install_to_assistant(
     pre_install_script: Optional[str] = None,
     post_install_script: Optional[str] = None,
     append_context: Optional[list[str]] = None,
+    local_module_path: Optional[Path] = None,
 ) -> int:
     """Install module to a specific assistant."""
     # Late import to avoid circular imports - get_target is defined in __init__.py
@@ -699,7 +700,8 @@ def install_to_assistant(
 
     target = get_target(assistant)
 
-    local_module_path = copy_module_to_local(module, local_modules)
+    if local_module_path is None:
+        local_module_path = copy_module_to_local(module, local_modules)
 
     if pre_install_script:
         try:

@@ -144,6 +144,490 @@ description: Test skill
         assert module.pre_install_hook == "scripts/module-pre.sh"
 
 
+class TestInstallHooksOnce:
+    """Tests for --hooks-once multi-assistant hook execution."""
+
+    @staticmethod
+    def _create_module_with_hooks(
+        modules_dir,
+        name="demo",
+        pre_body="#!/bin/bash\nexit 0\n",
+        post_body="#!/bin/bash\nexit 0\n",
+        lola_yaml=None,
+    ):
+        mod_dir = modules_dir / name
+        skill_dir = mod_dir / "skills" / "s1"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\nname: s1\ndescription: Test skill\n---\n# s1\n"
+        )
+        scripts_dir = mod_dir / "scripts"
+        scripts_dir.mkdir()
+        (scripts_dir / "pre.sh").write_text(pre_body)
+        (scripts_dir / "post.sh").write_text(post_body)
+        if lola_yaml is not None:
+            (mod_dir / "lola.yaml").write_text(lola_yaml)
+        return mod_dir
+
+    def test_install_help_shows_hooks_once_flag(self, cli_runner):
+        """CLI --hooks-once flag is documented in help."""
+        result = cli_runner.invoke(install_cmd, ["--help"])
+        assert result.exit_code == 0
+        assert "--hooks-once" in result.output
+
+    def test_hooks_once_runs_hooks_once_with_all_assistant(self, cli_runner, tmp_path):
+        """Hooks run once with LOLA_ASSISTANT=all across assistants."""
+        modules_dir = tmp_path / "modules"
+        log_file = tmp_path / "hooks.log"
+        log_posix = log_file.as_posix()
+        self._create_module_with_hooks(
+            modules_dir,
+            pre_body=(
+                f'#!/bin/bash\necho "$LOLA_HOOK:$LOLA_ASSISTANT" >> "{log_posix}"\n'
+            ),
+            post_body=(
+                f'#!/bin/bash\necho "$LOLA_HOOK:$LOLA_ASSISTANT" >> "{log_posix}"\n'
+            ),
+        )
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        reg_file = tmp_path / "installed.yml"
+        reg = InstallationRegistry(reg_file)
+
+        with (
+            patch("lola.cli.install.MODULES_DIR", modules_dir),
+            patch("lola.cli.install.ensure_lola_dirs"),
+            patch("lola.cli.install.get_registry", return_value=reg),
+            patch("lola.cli.install.is_interactive", return_value=False),
+            patch("lola.targets.install.is_interactive", return_value=False),
+            patch(
+                "lola.cli.install.get_local_modules_path",
+                return_value=proj / ".lola" / "modules",
+            ),
+            patch("lola.targets.install.config.INSTALLED_FILE", reg_file),
+        ):
+            result = cli_runner.invoke(
+                install_cmd,
+                [
+                    "demo",
+                    str(proj),
+                    "--pre-install",
+                    "scripts/pre.sh",
+                    "--post-install",
+                    "scripts/post.sh",
+                    "--hooks-once",
+                ],
+            )
+
+        assert result.exit_code == 0, result.output
+        assert log_file.read_text().splitlines() == [
+            "pre-install:all",
+            "post-install:all",
+        ]
+        assert (proj / ".claude" / "skills" / "s1" / "SKILL.md").exists()
+        assert (proj / ".cursor" / "skills" / "s1" / "SKILL.md").exists()
+
+    def test_hooks_once_runs_before_and_after_all_installs(self, cli_runner, tmp_path):
+        """Pre runs before all installs, post after, none inside install."""
+        from lola.targets import default_assistants
+
+        modules_dir = tmp_path / "modules"
+        self._create_module_with_hooks(modules_dir)
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        local_modules = proj / ".lola" / "modules"
+        reg = InstallationRegistry(tmp_path / "installed.yml")
+        events = []
+
+        def fake_hook(hook_type, script_path, module, mod_path, p_path, asst, scope):
+            events.append((hook_type, asst, script_path, scope))
+
+        def fake_install(
+            module,
+            asst,
+            scope,
+            p_path,
+            loc_mods,
+            registry,
+            verbose,
+            force,
+            pre,
+            post,
+            append_context,
+            local_module_path=None,
+        ):
+            assert local_module_path == local_modules / "demo"
+            events.append(("install", asst, pre, post))
+            return 1
+
+        with (
+            patch("lola.cli.install.MODULES_DIR", modules_dir),
+            patch("lola.cli.install.ensure_lola_dirs"),
+            patch("lola.cli.install.get_registry", return_value=reg),
+            patch("lola.cli.install.is_interactive", return_value=False),
+            patch(
+                "lola.cli.install.get_local_modules_path",
+                return_value=local_modules,
+            ),
+            patch("lola.cli.install._run_install_hook", side_effect=fake_hook),
+            patch(
+                "lola.cli.install.install_to_assistant",
+                side_effect=fake_install,
+            ),
+        ):
+            result = cli_runner.invoke(
+                install_cmd,
+                [
+                    "demo",
+                    str(proj),
+                    "--pre-install",
+                    "scripts/pre.sh",
+                    "--post-install",
+                    "scripts/post.sh",
+                    "--hooks-once",
+                ],
+            )
+
+        assert result.exit_code == 0, result.output
+        expected_assistants = default_assistants()
+        expected = [
+            ("pre-install", "all", "scripts/pre.sh", "project"),
+            *[("install", asst, None, None) for asst in expected_assistants],
+            ("post-install", "all", "scripts/post.sh", "project"),
+        ]
+        assert events == expected
+
+    def test_hooks_once_with_module_yaml_hooks(self, cli_runner, tmp_path):
+        """Module lola.yaml hooks run once when --hooks-once is set."""
+        modules_dir = tmp_path / "modules"
+        log_file = tmp_path / "hooks.log"
+        log_posix = log_file.as_posix()
+        self._create_module_with_hooks(
+            modules_dir,
+            pre_body=f'#!/bin/bash\necho "pre:$LOLA_ASSISTANT" >> "{log_posix}"\n',
+            post_body=f'#!/bin/bash\necho "post:$LOLA_ASSISTANT" >> "{log_posix}"\n',
+            lola_yaml=(
+                "hooks:\n"
+                "  pre-install: scripts/pre.sh\n"
+                "  post-install: scripts/post.sh\n"
+            ),
+        )
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        local_modules = proj / ".lola" / "modules"
+        reg = InstallationRegistry(tmp_path / "installed.yml")
+
+        with (
+            patch("lola.cli.install.MODULES_DIR", modules_dir),
+            patch("lola.cli.install.ensure_lola_dirs"),
+            patch("lola.cli.install.get_registry", return_value=reg),
+            patch("lola.cli.install.is_interactive", return_value=False),
+            patch(
+                "lola.cli.install.get_local_modules_path",
+                return_value=local_modules,
+            ),
+            patch("lola.cli.install.install_to_assistant", return_value=1) as mock_inst,
+        ):
+            result = cli_runner.invoke(install_cmd, ["demo", str(proj), "--hooks-once"])
+
+        assert result.exit_code == 0, result.output
+        assert log_file.read_text().splitlines() == ["pre:all", "post:all"]
+        for call in mock_inst.call_args_list:
+            assert call.args[8] is None
+            assert call.args[9] is None
+
+    def test_default_without_hooks_once_passes_hooks_to_each_assistant(
+        self, cli_runner, tmp_path
+    ):
+        """Without --hooks-once, hooks are passed to every assistant install."""
+        from lola.targets import default_assistants
+
+        modules_dir = tmp_path / "modules"
+        self._create_module_with_hooks(modules_dir)
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        reg = InstallationRegistry(tmp_path / "installed.yml")
+
+        with (
+            patch("lola.cli.install.MODULES_DIR", modules_dir),
+            patch("lola.cli.install.ensure_lola_dirs"),
+            patch("lola.cli.install.get_registry", return_value=reg),
+            patch("lola.cli.install.is_interactive", return_value=False),
+            patch(
+                "lola.cli.install.get_local_modules_path",
+                return_value=proj / ".lola" / "modules",
+            ),
+            patch("lola.cli.install.install_to_assistant", return_value=1) as mock_inst,
+        ):
+            result = cli_runner.invoke(
+                install_cmd,
+                [
+                    "demo",
+                    str(proj),
+                    "--pre-install",
+                    "scripts/pre.sh",
+                    "--post-install",
+                    "scripts/post.sh",
+                ],
+            )
+
+        assert result.exit_code == 0, result.output
+        assert mock_inst.call_count == len(default_assistants())
+        for call in mock_inst.call_args_list:
+            assert call.args[8] == "scripts/pre.sh"
+            assert call.args[9] == "scripts/post.sh"
+
+    def test_hooks_once_pre_install_failure_aborts_and_cleans_up(
+        self, cli_runner, tmp_path
+    ):
+        """Failing pre-install hook aborts before installs and cleans up."""
+        modules_dir = tmp_path / "modules"
+        mod_dir = self._create_module_with_hooks(
+            modules_dir, pre_body="#!/bin/bash\nexit 1\n"
+        )
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        local_modules = proj / ".lola" / "modules"
+        reg = InstallationRegistry(tmp_path / "installed.yml")
+
+        with (
+            patch("lola.cli.install.MODULES_DIR", modules_dir),
+            patch("lola.cli.install.ensure_lola_dirs"),
+            patch("lola.cli.install.get_registry", return_value=reg),
+            patch("lola.cli.install.is_interactive", return_value=False),
+            patch(
+                "lola.cli.install.get_local_modules_path",
+                return_value=local_modules,
+            ),
+            patch("lola.cli.install.install_to_assistant") as mock_inst,
+        ):
+            result = cli_runner.invoke(
+                install_cmd,
+                [
+                    "demo",
+                    str(proj),
+                    "--pre-install",
+                    "scripts/pre.sh",
+                    "--hooks-once",
+                ],
+            )
+
+        assert result.exit_code == 1
+        assert "pre-install script failed" in result.output
+        mock_inst.assert_not_called()
+        assert not (local_modules / "demo").exists()
+        assert mod_dir.exists()
+
+    def test_hooks_once_post_install_failure_warns_and_succeeds(
+        self, cli_runner, tmp_path
+    ):
+        """Failing post-install hook logs a warning and keeps exit code 0."""
+        from lola.targets import default_assistants
+
+        modules_dir = tmp_path / "modules"
+        self._create_module_with_hooks(modules_dir, post_body="#!/bin/bash\nexit 1\n")
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        local_modules = proj / ".lola" / "modules"
+        reg = InstallationRegistry(tmp_path / "installed.yml")
+
+        with (
+            patch("lola.cli.install.MODULES_DIR", modules_dir),
+            patch("lola.cli.install.ensure_lola_dirs"),
+            patch("lola.cli.install.get_registry", return_value=reg),
+            patch("lola.cli.install.is_interactive", return_value=False),
+            patch(
+                "lola.cli.install.get_local_modules_path",
+                return_value=local_modules,
+            ),
+            patch("lola.cli.install.install_to_assistant", return_value=1) as mock_inst,
+        ):
+            result = cli_runner.invoke(
+                install_cmd,
+                [
+                    "demo",
+                    str(proj),
+                    "--post-install",
+                    "scripts/post.sh",
+                    "--hooks-once",
+                ],
+            )
+
+        assert result.exit_code == 0, result.output
+        assert mock_inst.call_count == len(default_assistants())
+        assert "Warning: post-install hook failed" in result.output
+        assert "Installation completed but post-install hook failed" in result.output
+
+    def test_hooks_once_in_user_scope(self, cli_runner, tmp_path, monkeypatch):
+        """Without a project, hooks run in the current directory."""
+        modules_dir = tmp_path / "modules"
+        self._create_module_with_hooks(
+            modules_dir,
+            pre_body="#!/bin/bash\necho pre >> hooks.log\n",
+            post_body="#!/bin/bash\necho post >> hooks.log\n",
+        )
+        reg = InstallationRegistry(tmp_path / "installed.yml")
+        cwd = tmp_path / "cwd"
+        cwd.mkdir()
+        monkeypatch.chdir(cwd)
+
+        with (
+            patch("lola.cli.install.MODULES_DIR", modules_dir),
+            patch("lola.cli.install.ensure_lola_dirs"),
+            patch("lola.cli.install.get_registry", return_value=reg),
+            patch("lola.cli.install.is_interactive", return_value=False),
+            patch("lola.cli.install.install_to_assistant", return_value=1),
+        ):
+            result = cli_runner.invoke(
+                install_cmd,
+                [
+                    "demo",
+                    "--scope",
+                    "user",
+                    "--pre-install",
+                    "scripts/pre.sh",
+                    "--post-install",
+                    "scripts/post.sh",
+                    "--hooks-once",
+                ],
+            )
+
+        assert result.exit_code == 0, result.output
+        assert (cwd / "hooks.log").read_text().split() == ["pre", "post"]
+
+    def test_hooks_once_no_hooks_skips_early_copy(self, cli_runner, tmp_path):
+        """With --hooks-once and no hooks, no extra copy or hook run happens."""
+        modules_dir = tmp_path / "modules"
+        self._create_module_with_hooks(modules_dir)
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        reg = InstallationRegistry(tmp_path / "installed.yml")
+
+        with (
+            patch("lola.cli.install.MODULES_DIR", modules_dir),
+            patch("lola.cli.install.ensure_lola_dirs"),
+            patch("lola.cli.install.get_registry", return_value=reg),
+            patch("lola.cli.install.is_interactive", return_value=False),
+            patch(
+                "lola.cli.install.get_local_modules_path",
+                return_value=proj / ".lola" / "modules",
+            ),
+            patch("lola.cli.install.copy_module_to_local") as mock_copy,
+            patch("lola.cli.install._run_install_hook") as mock_hook,
+            patch("lola.cli.install.install_to_assistant", return_value=1),
+        ):
+            result = cli_runner.invoke(install_cmd, ["demo", str(proj), "--hooks-once"])
+
+        assert result.exit_code == 0, result.output
+        mock_copy.assert_not_called()
+        mock_hook.assert_not_called()
+
+    def test_hooks_once_with_single_assistant(self, cli_runner, tmp_path):
+        """With -a, the hook runs once and gets LOLA_ASSISTANT=all."""
+        modules_dir = tmp_path / "modules"
+        log_file = tmp_path / "hooks.log"
+        log_posix = log_file.as_posix()
+        self._create_module_with_hooks(
+            modules_dir,
+            pre_body=(
+                f'#!/bin/bash\necho "$LOLA_HOOK:$LOLA_ASSISTANT" >> "{log_posix}"\n'
+            ),
+        )
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        local_modules = proj / ".lola" / "modules"
+        reg = InstallationRegistry(tmp_path / "installed.yml")
+
+        with (
+            patch("lola.cli.install.MODULES_DIR", modules_dir),
+            patch("lola.cli.install.ensure_lola_dirs"),
+            patch("lola.cli.install.get_registry", return_value=reg),
+            patch(
+                "lola.cli.install.get_local_modules_path",
+                return_value=local_modules,
+            ),
+            patch("lola.cli.install.install_to_assistant", return_value=1) as mock_inst,
+        ):
+            result = cli_runner.invoke(
+                install_cmd,
+                [
+                    "demo",
+                    "-a",
+                    "claude-code",
+                    str(proj),
+                    "--pre-install",
+                    "scripts/pre.sh",
+                    "--hooks-once",
+                ],
+            )
+
+        assert result.exit_code == 0, result.output
+        assert log_file.read_text().splitlines() == ["pre-install:all"]
+        assert mock_inst.call_count == 1
+        assert mock_inst.call_args.args[8] is None
+        assert mock_inst.call_args.args[9] is None
+
+    def test_hooks_once_preserves_pre_install_artifacts(self, cli_runner, tmp_path):
+        """Files that pre-install writes to the module are installed."""
+        modules_dir = tmp_path / "modules"
+        marker_log = tmp_path / "post_check.log"
+        marker_log_posix = marker_log.as_posix()
+        self._create_module_with_hooks(
+            modules_dir,
+            pre_body=(
+                "#!/bin/bash\n"
+                'echo "setup" > "$LOLA_MODULE_PATH/setup.marker"\n'
+                'echo "generated" > "$LOLA_MODULE_PATH/skills/s1/generated.txt"\n'
+            ),
+            post_body=(
+                "#!/bin/bash\n"
+                'test -f "$LOLA_MODULE_PATH/setup.marker" '
+                f'&& echo "marker:ok" >> "{marker_log_posix}"\n'
+                'test -f "$LOLA_MODULE_PATH/skills/s1/generated.txt" '
+                f'&& echo "skill:ok" >> "{marker_log_posix}"\n'
+            ),
+        )
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        local_modules = proj / ".lola" / "modules"
+        reg_file = tmp_path / "installed.yml"
+        reg = InstallationRegistry(reg_file)
+
+        with (
+            patch("lola.cli.install.MODULES_DIR", modules_dir),
+            patch("lola.cli.install.ensure_lola_dirs"),
+            patch("lola.cli.install.get_registry", return_value=reg),
+            patch("lola.cli.install.is_interactive", return_value=False),
+            patch("lola.targets.install.is_interactive", return_value=False),
+            patch(
+                "lola.cli.install.get_local_modules_path",
+                return_value=local_modules,
+            ),
+            patch("lola.targets.install.config.INSTALLED_FILE", reg_file),
+        ):
+            result = cli_runner.invoke(
+                install_cmd,
+                [
+                    "demo",
+                    str(proj),
+                    "--pre-install",
+                    "scripts/pre.sh",
+                    "--post-install",
+                    "scripts/post.sh",
+                    "--hooks-once",
+                ],
+            )
+
+        assert result.exit_code == 0, result.output
+        assert (
+            proj / ".claude" / "skills" / "s1" / "generated.txt"
+        ).read_text().strip() == "generated"
+        assert (
+            proj / ".cursor" / "skills" / "s1" / "generated.txt"
+        ).read_text().strip() == "generated"
+        assert marker_log.read_text().splitlines() == ["marker:ok", "skill:ok"]
+
+
 class TestMarketplaceReference:
     """Tests for marketplace reference parsing."""
 

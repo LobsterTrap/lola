@@ -15,6 +15,7 @@ from rich.console import Console
 from lola.cli.completions import complete_module_names, complete_installed_module_names
 from lola.config import MODULES_DIR, MARKET_DIR, CACHE_DIR
 from lola.exceptions import (
+    InstallationError,
     ModuleInvalidError,
     ModuleNotFoundError,
     PathNotFoundError,
@@ -49,6 +50,7 @@ from lola.targets import (
     install_to_assistant,
     plugin_mcp_root,
 )
+from lola.targets.install import _run_install_hook
 from lola.utils import ensure_lola_dirs, get_local_modules_path
 from lola.cli.utils import handle_lola_error
 
@@ -759,6 +761,12 @@ def _format_update_summary(result: UpdateResult) -> str:
     help="Run script after installing (use instead of module's hook)",
 )
 @click.option(
+    "--hooks-once",
+    is_flag=True,
+    default=False,
+    help="Run pre/post-install hooks once instead of per assistant",
+)
+@click.option(
     "--append-context",
     "append_context",
     type=str,
@@ -792,6 +800,7 @@ def install_cmd(
     force: bool,
     pre_install: Optional[str],
     post_install: Optional[str],
+    hooks_once: bool,
     append_context: tuple[str, ...],
     workspace: Optional[str],
     scope: str,
@@ -999,6 +1008,28 @@ def install_cmd(
     # Convert CLI tuple to list for the rest of the flow
     append_context_list = list(append_context) if append_context else None
 
+    local_module_path: Path | None = None
+    if hooks_once and (effective_pre_install or effective_post_install):
+        local_module_path = copy_module_to_local(module, local_modules)
+        if effective_pre_install:
+            try:
+                _run_install_hook(
+                    "pre-install",
+                    effective_pre_install,
+                    module,
+                    local_module_path,
+                    install_project_path or "",
+                    "all",
+                    scope,
+                )
+            except InstallationError as e:
+                if (
+                    local_module_path.resolve() != module.path.resolve()
+                    and local_module_path.exists()
+                ):
+                    shutil.rmtree(local_module_path)
+                handle_lola_error(e)
+
     total_installed = 0
     for asst in assistants_to_install:
         total_installed += install_to_assistant(
@@ -1010,9 +1041,10 @@ def install_cmd(
             registry,
             verbose,
             force,
-            effective_pre_install,
-            effective_post_install,
+            None if hooks_once else effective_pre_install,
+            None if hooks_once else effective_post_install,
             append_context_list,
+            local_module_path=local_module_path,
         )
 
     # Update installation records with version/ref from marketplace metadata
@@ -1035,6 +1067,24 @@ def install_cmd(
                         if resolved_ref:
                             inst.ref = resolved_ref
                         registry.add(inst)  # Update the record
+
+    if hooks_once and effective_post_install and local_module_path is not None:
+        try:
+            _run_install_hook(
+                "post-install",
+                effective_post_install,
+                module,
+                local_module_path,
+                install_project_path or "",
+                "all",
+                scope,
+            )
+        except InstallationError as e:
+            console.print("[yellow]Warning: post-install hook failed[/yellow]")
+            console.print(f"[yellow]{e}[/yellow]")
+            console.print(
+                "[yellow]Installation completed but post-install hook failed[/yellow]"
+            )
 
     console.print()
     console.print(
