@@ -1,0 +1,31 @@
+docs/adr/target-specs.md
+  s_869be6e098dc67::t_06b229afdb0c23 32-33,51-55,63,86,112-114,125-132,160,184,188-190,195-197,203-204,211
+  s_869be6e098dc67::t_90f66cdc853663 194
+  s_869be6e098dc67::t_5baba761c52eaf 216-218
+  s_869be6e098dc67::t_b3e52f206d52a6 1-15,20,23,28-30,35-40,46-49,60-62,64-79,81-82,90,94-101,119-124,133-136,146-153,156-159,161-169,172-178,185-186,219-229,231-241,244-245,249-262,264-276
+  s_869be6e098dc67::t_7d59c0f7b2a79a 87-89,191-193
+  s_869be6e098dc67::t_e6913d67caf6a2 16-19,21-22,24-27,31,34,41-45,50,56-59,80,83-85,91-93,102-111,115-118,137-138,142-145,154-155,170-171,181-183,187,198-202,205-210,212-215,263,277-279
+  s_869be6e098dc67::t_8461b1f2cd9634 139-141,179-180,230,242-243,246-248,280-281
+docs/adr/extension-sandboxing.md
+  s_869be6e098dc67::t_244672ff05f3c3 3,5,9-12
+docs/adr/extension-architecture.md
+  s_869be6e098dc67::t_068c4cf1a4559a 3,5,9-11
+docs/dev-guide/design/extension-sandboxing.md
+  s_869be6e098dc67::t_d31f079bc70f2d 3-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ef3214f1134b8db5367fd4754d0e552a8e829a74",
+  "prompts": {},
+  "sessions": {
+    "s_869be6e098dc67": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c49d7495-0945-4ba0-b467-b4e6c045e04f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
