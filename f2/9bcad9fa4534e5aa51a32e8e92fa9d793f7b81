@@ -1,0 +1,27 @@
+.github/PULL_REQUEST_TEMPLATE.md
+  s_869be6e098dc67::t_94bce7cfa2c8bf 34
+.specify/memory/constitution.md
+  s_869be6e098dc67::t_ed1aef923ca94a 60,85,121-124,145,187-188
+AGENTS.md
+  s_869be6e098dc67::t_702680c28216e2 17
+docs/adr/spec-driven-development.md
+  s_869be6e098dc67::t_47e8da80e85ede 5,36-38
+openspec/config.yaml
+  s_869be6e098dc67::t_7c66d70df76b5b 16,18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f29bcad9fa4534e5aa51a32e8e92fa9d793f7b81",
+  "prompts": {},
+  "sessions": {
+    "s_869be6e098dc67": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c49d7495-0945-4ba0-b467-b4e6c045e04f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
