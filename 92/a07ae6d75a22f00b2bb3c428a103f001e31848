@@ -1,0 +1,19 @@
+docs/adr/trust-and-consent.md
+  s_869be6e098dc67::t_73f8181136de59 30-31,53,74,76,88,90-92,94,107,112-115,140,142-144,173-177,181-183,254-263,267-269,337
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "92a07ae6d75a22f00b2bb3c428a103f001e31848",
+  "prompts": {},
+  "sessions": {
+    "s_869be6e098dc67": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c49d7495-0945-4ba0-b467-b4e6c045e04f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
