@@ -1,0 +1,14 @@
+docs/adr/state-and-reproducibility.md
+  h_4db53f42b9be42 1-294
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d9eee926130f344a6080212a583f20c8a14ebfd5",
+  "prompts": {},
+  "humans": {
+    "h_4db53f42b9be42": {
+      "author": "Trevor Vaughan <peiriannydd@gmail.com>"
+    }
+  }
+}
