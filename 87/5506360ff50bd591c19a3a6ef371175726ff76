@@ -1,0 +1,14 @@
+docs/adr/oci-format.md
+  h_4db53f42b9be42 5,9-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "875506360ff50bd591c19a3a6ef371175726ff76",
+  "prompts": {},
+  "humans": {
+    "h_4db53f42b9be42": {
+      "author": "Trevor Vaughan <peiriannydd@gmail.com>"
+    }
+  }
+}
