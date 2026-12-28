@@ -10,12 +10,16 @@ OpenCode, and more.
   the referenced file for your task
 - Commit format: Conventional Commits (feat, fix, docs, chore,
   test, refactor)
-- Line limit: 80 characters — code, markdown, and comments
 - Python: `ruff check src tests` and `uv run ty check` must pass
 - Go: `golangci-lint run` and `go vet ./...` must pass
 - Tests: `pytest` (Python), `go test -race ./...` (Go)
 - Coverage: >80% on changed source files
-- New CLI commands require e2e BDD tests in `e2e/features/`
+- Go specs use Ginkgo and Gomega; small table-driven tests, fuzz
+  targets and subprocess helpers may use the standard `testing`
+  package
+- New Go CLI commands require a Venom E2E suite in `e2e/<suite>/`;
+  Python code stays under the behave suite in `e2e/features/` until
+  the Python is removed
 - Use `uv` for Python deps, standard Go toolchain for Go code
 - Never commit secrets, API keys, or internal hostnames
 

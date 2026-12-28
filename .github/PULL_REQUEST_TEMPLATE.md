@@ -31,7 +31,7 @@
 - [ ] `go vet ./...` passes (Go changes only, N/A otherwise)
 - [ ] Type checking passes (`uv run ty check`)
 - [ ] Coverage >80% on changed source files (N/A for docs/config)
-- [ ] E2E BDD tests added for new CLI commands (N/A if none)
+- [ ] E2E suite added or extended for new CLI commands (N/A if none)
 - [ ] Commit subjects ≤ 50 chars, body wrapped at 72
 
 ## AI Disclosure

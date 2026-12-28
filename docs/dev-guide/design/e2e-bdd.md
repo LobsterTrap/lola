@@ -1,5 +1,9 @@
 # Design: E2E BDD Testing for Lola CLI
 
+> **Note**: The godog plan for Go on this page is replaced by Venom suites,
+> per the amended constitution. The page describes the Python CLI's behave
+> suite.
+
 **Created**: 2026-06-05
 **Status**: Draft
 
