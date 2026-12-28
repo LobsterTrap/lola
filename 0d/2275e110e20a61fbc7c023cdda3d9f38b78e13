@@ -1,0 +1,19 @@
+docs/adr/module-formats.md
+  s_869be6e098dc67::t_4cbc2e52e3b53a 77,97-99,114-116,144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0d2275e110e20a61fbc7c023cdda3d9f38b78e13",
+  "prompts": {},
+  "sessions": {
+    "s_869be6e098dc67": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c49d7495-0945-4ba0-b467-b4e6c045e04f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
