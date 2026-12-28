@@ -1,0 +1,23 @@
+docs/adr/cli-object-model.md
+  s_869be6e098dc67::t_26146336e36ca3 132-133
+docs/adr/cli-verb-conventions.md
+  s_869be6e098dc67::t_34b71f8d88d277 169-171,197-198,260-261
+docs/dev-guide/design/cli-verb-conventions.md
+  s_869be6e098dc67::t_132f5d4fd2d357 177-178
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d4c05db16ef1e1c85cee640a0aaa4000d8584e59",
+  "prompts": {},
+  "sessions": {
+    "s_869be6e098dc67": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c49d7495-0945-4ba0-b467-b4e6c045e04f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
