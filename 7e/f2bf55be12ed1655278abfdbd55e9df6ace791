@@ -1,0 +1,14 @@
+docs/adr/profiles.md
+  h_4db53f42b9be42 1-311
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7ef2bf55be12ed1655278abfdbd55e9df6ace791",
+  "prompts": {},
+  "humans": {
+    "h_4db53f42b9be42": {
+      "author": "Trevor Vaughan <peiriannydd@gmail.com>"
+    }
+  }
+}
