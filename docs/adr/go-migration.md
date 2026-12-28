@@ -1,10 +1,14 @@
 # ADR: Go Migration
 
-**Status**: Proposed
+**Status**: Deprecated
 **Date**: 2026-04-28
-**Last Updated**: 2026-05-25
+**Last Updated**: 2026-12-28
 **Authors**: Igor Brandao
 **Reviewers**:
+
+> **Deprecated**: The Go implementation differs from this plan in its libraries,
+> tooling, state layout and compatibility goal. Replaced by
+> [Go Implementation](go-implementation.md).
 
 ## Context
 
