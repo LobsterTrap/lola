@@ -1,0 +1,19 @@
+docs/adr/state-and-reproducibility.md
+  s_869be6e098dc67::t_62f6c618913083 34,42-45,57-58,100-101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "90ef0387a7f20a9ce79676a3bf868e6356186f56",
+  "prompts": {},
+  "sessions": {
+    "s_869be6e098dc67": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c49d7495-0945-4ba0-b467-b4e6c045e04f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
