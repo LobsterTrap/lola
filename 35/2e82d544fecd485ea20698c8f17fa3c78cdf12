@@ -1,0 +1,19 @@
+docs/adr/go-implementation.md
+  s_869be6e098dc67::t_a42aafdee6a1c0 25-26,53-54,110-111,114-115,118-120,124-125,133-138,175-182,184-185,198-199,207,215-216,267,279-280,345-347
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "352e82d544fecd485ea20698c8f17fa3c78cdf12",
+  "prompts": {},
+  "sessions": {
+    "s_869be6e098dc67": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c49d7495-0945-4ba0-b467-b4e6c045e04f",
+        "model": "unknown"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
