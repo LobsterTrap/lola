@@ -1,0 +1,19 @@
+docs/adr/marketplaces.md
+  s_869be6e098dc67::t_a6c5f7c7bb33c0 30-31,67-68,72-83,87-110,113-123,125-126,140,158-161,167-171,216,220-223
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c391da77021f1ed8805763a08d0bae13f8591a67",
+  "prompts": {},
+  "sessions": {
+    "s_869be6e098dc67": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c49d7495-0945-4ba0-b467-b4e6c045e04f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
