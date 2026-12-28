@@ -1,0 +1,27 @@
+docs/adr/agent-plugins-format.md
+  s_869be6e098dc67::t_51797eed12a185 5,24-28,32-35,41-43,45-51,54-57,59-60,90,116-120
+docs/adr/module-formats.md
+  s_869be6e098dc67::t_1702c030c75e2f 1-223
+docs/adr/polyglot-formats.md
+  s_869be6e098dc67::t_2c7b01c17c9594 3,5,9-12
+docs/dev-guide/design/claude-adapter.md
+  s_869be6e098dc67::t_9e3ad7436490c9 3-5
+docs/dev-guide/design/polyglot-formats.md
+  s_869be6e098dc67::t_98a8491bbbecde 3-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bf2f0893c876372ba74d606e9f58da62979e1be6",
+  "prompts": {},
+  "sessions": {
+    "s_869be6e098dc67": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c49d7495-0945-4ba0-b467-b4e6c045e04f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
