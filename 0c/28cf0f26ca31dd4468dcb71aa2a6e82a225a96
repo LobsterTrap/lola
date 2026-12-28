@@ -1,0 +1,20 @@
+docs/adr/target-specs.md
+  s_869be6e098dc67::t_7d59c0f7b2a79a 87-89,191-193
+  s_869be6e098dc67::t_90f66cdc853663 194
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0c28cf0f26ca31dd4468dcb71aa2a6e82a225a96",
+  "prompts": {},
+  "sessions": {
+    "s_869be6e098dc67": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c49d7495-0945-4ba0-b467-b4e6c045e04f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
