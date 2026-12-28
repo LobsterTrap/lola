@@ -1,0 +1,25 @@
+docs/adr/cli-object-model.md
+  s_869be6e098dc67::t_f14fd89d75eba5 25-27,48-50,68,77,89-93,97-103,112-116,124-128,130-133,137,158-160,170-174,184-186,197-200,211,213-215,265-269,333-340
+docs/adr/cli-verb-conventions.md
+  s_869be6e098dc67::t_66ca68aa559536 58-63,66-69,71-73,89-92,109-114,119-123,128-132,172-191,195-198,200-201,214-215,217-219,242-243,251-252,258-262,266,305-306,326-336
+docs/dev-guide/design/cli-object-model.md
+  s_869be6e098dc67::t_cc5336bf0d3b7a 50-54,62-66,83-85,89-90,92-94,99-131,134-135,164-165
+docs/dev-guide/design/cli-verb-conventions.md
+  s_869be6e098dc67::t_7a6a2bfccb6cae 159,213-217,238-241
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6644abbd96d1efc29f17c325a23c89aa50c8d116",
+  "prompts": {},
+  "sessions": {
+    "s_869be6e098dc67": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c49d7495-0945-4ba0-b467-b4e6c045e04f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
