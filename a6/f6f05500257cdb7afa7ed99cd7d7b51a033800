@@ -1,0 +1,21 @@
+docs/adr/agent-plugins-format.md
+  s_869be6e098dc67::t_2db207ae84cf5b 42-46
+docs/adr/module-formats.md
+  s_869be6e098dc67::t_19182318804423 21-23,59-61,78,104-108,121-122,139-140,154-158,203-204
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a6f6f05500257cdb7afa7ed99cd7d7b51a033800",
+  "prompts": {},
+  "sessions": {
+    "s_869be6e098dc67": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c49d7495-0945-4ba0-b467-b4e6c045e04f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
