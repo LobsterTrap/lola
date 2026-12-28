@@ -1,0 +1,14 @@
+docs/adr/marketplaces.md
+  h_4db53f42b9be42 1-315
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ed20478ee862fee73411dc250e762eba4fa7e1e3",
+  "prompts": {},
+  "humans": {
+    "h_4db53f42b9be42": {
+      "author": "Trevor Vaughan <peiriannydd@gmail.com>"
+    }
+  }
+}
