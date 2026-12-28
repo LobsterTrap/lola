@@ -7,12 +7,12 @@
 
 Implementation design for
 [ADR: CLI Object Model](../../adr/cli-object-model.md). The ADR argues which
-object each command acts on; this document is the resulting command map, the
-migration, and how to check it.
+object each command acts on; this document is the resulting command map, what
+happens to the Python spellings, and how to check it.
 
 Read [CLI Verb Conventions](cli-verb-conventions.md) and its
-[ADR](../../adr/cli-verb-conventions.md) first. Every rename below is additive
-only because that alias regime exists.
+[ADR](../../adr/cli-verb-conventions.md) first. The first of these holds the
+full command tree and alias table.
 
 ## Placement rule
 
@@ -20,172 +20,141 @@ One question decides where a command goes:
 
 ```text
 Does it act on a module?
-├── yes, in the project  → top level, object implied   lola install
-├── yes, in the cache    → lola cache <verb>           lola cache add
-├── yes, on disk here    → top level, authoring verb   lola init
-└── no                   → lola <noun> <verb>          lola market add
+├── yes, installed or anywhere → top level, object implied  lola install
+├── yes, in the cache only     → lola cache <verb>          lola cache add
+├── yes, on disk here          → top level, authoring verb  lola init
+└── no
+    ├── a whole scope or lola  → top level                  lola sync
+    └── another object         → lola <noun> <verb>         lola market add
 ```
 
-Object type is never a flag. `--mod` and `--market` on `lola search` are the
-only violations and they are retired.
+Object type is never a flag.
 
 ## Command map
 
-Canonical on the left, and every listed alias keeps working permanently.
+| Operation | Command | Acts on |
+|---|---|---|
+| Install | `lola install` | project or user scope |
+| Remove | `lola uninstall` | project or user scope |
+| List installed | `lola list` | project and user scope |
+| Update from sources | `lola update` | project or user scope |
+| Match the manifest | `lola sync` | project or user scope |
+| Move unmanaged files away | `lola tidy` | project or user scope |
+| Check or describe | `lola check`, `lola info` | a module, any tier |
+| Search | `lola search` | cache and catalogs |
+| Author a new module | `lola init` | a directory |
+| Manage the cache | `lola cache <verb>` | cache |
+| Manage marketplaces | `lola market <verb>` | marketplace |
+| Manage profiles | `lola profile <verb>` | profile |
+| Manage the trash | `lola trash <verb>` | trash |
+| Move from the Python lola | `lola migrate` | what the Python installed |
+| Repair lock records | `lola repair` | project or user scope |
+| Print the version | `lola version` | lola |
+| Print shell completion | `lola completion` | lola |
+| Show help | `lola help` | lola |
 
-| Operation | Canonical | Aliases | Acts on |
-|---|---|---|---|
-| Install into project | `lola install` | `add` | project |
-| Remove from project | `lola uninstall` | Verb Conventions ADR §2 set | project |
-| List installed | `lola list` | `ls` | project |
-| Regenerate assistant files | `lola render` | `update` | project |
-| Apply `.lola-req` | `lola sync` | — | project |
-| Author a new module | `lola init` | `mod init` | working directory |
-| Fetch into cache | `lola cache add` | `mod add` | cache |
-| Drop from cache | `lola cache rm` | `mod rm`, group removal set | cache |
-| List cached | `lola cache list` | `mod ls`, `cache ls` | cache |
-| Describe cached | `lola cache info` | `mod info`, `cache show` | cache |
-| Re-fetch from source | `lola cache update` | `mod update` | cache |
-| Search | `lola search` | `find` | all tiers |
-| Search the cache | `lola cache search` | `mod search` | cache |
-| Register a marketplace | `lola market add` | — | marketplace |
-| Drop a marketplace | `lola market rm` | `remove`, `delete`, `del` | marketplace |
-| List marketplaces | `lola market list` | `ls` | marketplace |
-| Enable/disable | `lola market set` | — | marketplace |
-| Refresh catalogs | `lola market update` | — | marketplace |
+## How `install` reads an argument
 
-The group removal set is `remove`, `uninstall`, `erase`, `delete` and `del`,
-accepted under both `cache` and `mod`. Inside a group the object is named, so
-these route to the group's `rm`; only top-level removal verbs route to
-`uninstall` (Verb Conventions ADR §4). `market rm` takes the shorter set from
-the [verb command map](cli-verb-conventions.md#command-map).
+In this order:
 
-`lola init` keeps every option `lola mod init` ships today, including
-`--format` (an Agent Plugins package by default, `lola` for the legacy module
-layout).
+1. `@market/module`: that marketplace's entry.
+2. A valid module name that is in the cache: install from the cache.
+3. A source form: a URL or git's `[user@]host:path` form is never looked up on
+   disk; anything else that is an existing directory or archive is a folder or
+   archive source. Fetch, then install. The manifest records the source, ref
+   and `--path`, so `lola update` can fetch it again.
+4. A name that a fetched marketplace catalog lists: ask on a terminal which
+   entry is meant; otherwise refuse, hinting `lola install @market/module` for
+   each marketplace that lists it.
+5. Otherwise refuse, naming the accepted source forms and hinting
+   `lola cache list`.
 
-Three groups exist: top level (module, implied), `cache`, and `market`. The
-`market` group also answers to `repo` and `repository`, as Extension
-Architecture accepts both as synonyms of "marketplace".
-The remaining kinds from
-[Extension Architecture](../../adr/extension-architecture.md) — `target`,
-`runtime`, `source`, `scan` — become groups on the same pattern if they gain
-commands.
+The cache check comes before the path check, so a cached module still wins over
+a directory of the same name. A bare name is never resolved from a marketplace
+without asking.
+`install`, `info` and `cache add` read sources with the same parser, so what
+one accepts the others accept.
 
-## `install` accepts sources
+An install refused for a conflict leaves the cache as it was.
 
-Today `install` takes a module name and searches marketplaces when it misses
-the cache (`src/lola/cli/install.py`). Direct sources have no such path, so a
-git URL needs `lola mod add` first. That asymmetry is what the ADR's §3
-removes.
+## Python spellings
 
-Resolution order for `lola install <arg>`:
+`lola mod` is an alias of the `cache` group, so `mod add`, `rm`, `ls`,
+`update` and `search` run the `cache` commands, which behave differently in
+places:
 
-1. `@marketplace/module` — explicit marketplace, unchanged
-2. Present in the cache — install from cache, unchanged
-3. Parses as a source form that `lola cache add` accepts — fetch into the
-   cache, then install. A direct install records where the module came from
-   (source, source type, content directory and Git ref) exactly as
-   `lola cache add` does, so `lola cache update` can re-fetch it.
-4. Found in exactly one enabled marketplace — fetch, then install, unchanged
-5. Found in several — prompt, unchanged
-6. Otherwise — error naming both what was searched and the source forms
-   accepted
-
-Step 3 is the new one and it must come *after* the cache check, so that a
-cached module named like a path still resolves to the cached copy. It shares
-source detection with `lola cache add` rather than re-implementing it; whatever
-`lola cache add` accepts, `lola install` accepts, with no second list to drift.
-
-A source that fetches but fails to install leaves the module cached. That is
-the same end state as `lola cache add` and is worth saying in the error,
-because the retry is then `lola install <name>` and not the URL again.
-
-Check #217 ("install only works the first time") against step 2 before
-building step 3. If it is a cache-hit bug, it lives in the code path this
-change reorders.
-
-## Renaming without breaking
-
-`mod` and `update` are the two spellings in the wild. Both survive as aliases,
-so the migration is documentation and defaults rather than behaviour.
-
-`update` is a single command rename, so a Cobra alias on `render` covers it.
-`mod` is not. Its children split between two destinations, and Cobra's
-`Aliases` maps one name to one command without rewriting the tokens after it,
-so `mod` cannot be an alias of `cache`. Instead `mod` stays a command group of
-its own whose children are thin compatibility commands, each delegating to its
-canonical command with the same arguments and flags:
-
-| Legacy path | Dispatches to |
+| Python spelling | In the Go CLI |
 |---|---|
-| `lola mod init` | `lola init` |
-| `lola mod add` | `lola cache add` |
-| `lola mod rm` | `lola cache rm` |
-| `lola mod ls`, `lola mod list` | `lola cache list` |
-| `lola mod info` | `lola cache info` |
-| `lola mod update` | `lola cache update` |
-| `lola mod search` | `lola cache search` |
+| `lola mod rm <name>` | cache only; the Python also uninstalled it everywhere |
+| `lola mod init` | refused; without Python flags, hints `lola init` |
+| `lola mod info <name>` | refused; hints `lola info <name>` |
+| `lola mod add --name`, `--module-content` | unknown flag |
+| `lola mod add -n <name>` | `-n` is now `--dry-run` |
+| `lola mod ls -v`, `lola mod rm -f` (or `--force`) | unknown flag |
+| `lola search --mod` | unknown flag; use `lola cache search` |
+| `lola search --market` | unknown flag; see below |
+| `lola market set` | refused |
+| `lola market add <name> <url>` | `lola market add <source> [<name>]` |
+| `lola market ls <name>` | refused; hints `lola market show <name>` |
+| `lola market update` (all) | refused; use `lola market update --all` |
+| `-a` on `install`, `uninstall`, `list` | unknown flag; use `-t` |
+| `-a` on `update`, `sync` | unknown flag; neither takes `-t` |
+| `lola install <module> <path>` | path read as a second source; use `-C` |
+| `lola uninstall <module> <path>` | path read as a module name; use `-C` |
+| `lola sync <path>` | operand is a module name; use `-C` |
+| `lola sync --file` | unknown flag |
+| `lola uninstall -f` | unknown flag; `--force` exists |
+| `--append-context`, `--workspace` | unknown flag |
+| `install --hooks-once` | unknown flag; see below |
+| `lola completions` | refused; hints `lola completion` |
+| `lola -v` (version) | unknown flag; use `lola version` |
+| `lola update` (regenerate) | no equivalent; see below |
+| `--pre-install`, `--post-install` | accepted, different meaning; see below |
 
-Each compatibility command carries the same verb aliases as its canonical
-command, so `lola mod remove` keeps working.
+- **`update`.** The Python regenerated assistant files from `.lola/modules/`.
+  Neither `lola sync` nor `lola update` renders an edit made there. Edit the
+  module's source and run `lola update --fetch`.
+- **`--pre-install`, `--post-install`.** The Python required a path inside the
+  module and ran it instead of the module's hook. The Go CLI takes a path
+  relative to the current directory, asks no consent, and runs the script
+  around the module's hook. Planned: consent bound to the script's sha256
+  (decided; not yet in lola-go).
+- **`--hooks-once`.** The Go CLI is to accept it (decided; not yet in lola-go).
 
-| Concern | Handling |
-|---|---|
-| Existing scripts | Aliases resolve identically, no warning on the alias path |
-| `.lola-req` files | Unaffected — a declarative file, no verbs |
-| Shell completion | Offers canonical names; aliases complete but rank below |
-| `--help` | Lists every accepted spelling, per Verb Conventions ADR §5 |
-| Docs and tutorials | Must switch to canonical names in the same release |
+No command searches marketplaces alone. `lola search <query>` searches the
+cache and then every fetched marketplace catalog, and `lola market <name>`
+shows one marketplace with its entries.
 
-`lola mod search` is currently documented as deprecated in favour of
-`lola search --mod`. That deprecation reverses: `--mod` is the Grammar C
-violation, so `lola cache search` becomes canonical and `mod search` becomes a
-plain alias rather than a deprecated one.
+`lola migrate` imports the Python lola's installed state once. `.lola-req`
+files are a Python format; the Go CLI's manifest is `.lola/project.yml`.
 
 ## Tier vocabulary
 
-One word per tier, in code, docs and error messages:
+One word per tier, in documentation, help and error messages:
 
-| Tier | Path | Word | Never |
+| Tier | Location | Word | Never |
 |---|---|---|---|
-| Source | git, archive, folder, marketplace | source | origin, upstream |
-| Machine-global | `~/.lola/modules/` | cache | registry, store, global |
-| Project | `<project>/.lola/modules/` | project | local, workspace |
+| Source | git, archive, folder, marketplace | source | origin |
+| Machine-global | `$XDG_CACHE_HOME/lola/modules/` | cache | registry, store |
+| Project | `<project>/.lola/` | project | workspace |
 
 "Registry" is retired for the local tier: `npm config get registry` returns
 `https://registry.npmjs.org/`, so the word means the remote everywhere else,
 and Lola's remote is a marketplace.
 
-Two files disagree today and both change:
-
-- `docs/dev-guide/architecture.md` — "Local Cache" (keep, drop "Local")
-- `docs/concepts/what-is-lola.md` — "GLOBAL REGISTRY" (change to "CACHE")
-
-`architecture.md`'s diagram also labels two different arrows `lola install`
-(markets → cache, and cache → project). Under the ADR's §3 the first is no
-longer a separate user action, so that arrow becomes unlabelled or is folded
-into the source node.
-
 ## Verification
 
-- `lola cache add <git-url>` and `lola mod add <git-url>` produce identical
-  state
+- `lola cache add <source>` and `lola mod add <source>` produce identical state
 - `lola install <git-url>` on an empty cache leaves the module both cached and
   installed
-- `lola install <name>` with `<name>` cached does not hit the network, even if
-  a file of that name exists in the working directory
-- `lola install ./does-not-exist` errors naming both the marketplaces searched
-  and the accepted source forms
-- `lola install <source>` followed by `lola cache update <name>` re-fetches
-  from the recorded source, for every source form `lola cache add` accepts
-- `lola render` and `lola update` produce identical state
-- Every legacy path in the `mod` dispatch table reaches its canonical command,
-  asserted from the table rather than from a duplicated list
-- `lola init` and `lola mod init` both scaffold into the working directory
+- `lola install <name>` with `<name>` cached does not fetch, even if a
+  directory of that name exists in the working directory
+- `lola install <unknown-name>` errors naming the accepted source forms
+- `lola install <source>` followed by `lola update <name>` fetches from the
+  recorded source
+- `lola mod info <name>` and `lola mod init <name>` exit non-zero and name the
+  new command
 - `lola cache bogsu` exits non-zero rather than listing, per
   [CLI Verb Conventions](cli-verb-conventions.md)
-- `--help` for every renamed command lists the old spelling
-- No occurrence of "registry" referring to `~/.lola/modules/` remains in
-  `docs/` or in the CLI's user-facing strings
-- `mkdocs build` succeeds
+- No occurrence of "registry" meaning the cache remains in the CLI's
+  user-facing strings

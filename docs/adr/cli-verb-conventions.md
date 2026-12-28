@@ -2,7 +2,7 @@
 
 **Status**: Proposed
 **Date**: 2026-08-25
-**Last Updated**: 2026-08-26
+**Last Updated**: 2026-12-28
 **Authors**: trevor-vaughan
 **Reviewers**:
 
@@ -12,6 +12,9 @@
 ----
 
 ## Context
+
+The context below describes the Python CLI. The decision describes the Go CLI
+that replaces it; `lola help --all` prints its whole command tree.
 
 Lola's users arrive from other package managers and type what those managers
 taught them. Issue #137 asks for `list` and `remove` alongside `ls` and `rm`.
@@ -52,15 +55,22 @@ depending on depth.
 
 ## Decision
 
+The Go CLI keeps few operations and accepts many spellings of them. The
+canonical name is the verb most surveyed package managers support, the other
+spellings are stable aliases, and an ambiguous removal is refused with a hint.
+Commands also share the conventions in §6: scope, confirmation, consent,
+machine output and error hints.
+
 ### 1. The command set stays small; the accepted names do not
 
-Surface is managed by keeping few *operations*, not few *names*. An alias adds a
-spelling, not a concept, and costs the reader nothing because they never see the
-ones they did not type. npm accepts six spellings across two operations and is
-not considered confusing for it.
+The size of the CLI is managed by keeping few *operations*, not few *names*. An
+alias adds a spelling, not a concept, and costs the reader nothing because they
+never see the ones they did not type. npm accepts `install`, `add`,
+`uninstall`, `remove` and `rm` across two operations.
 
-Where the number of commands does grow, it is managed with Cobra command groups
-rather than by refusing useful commands.
+Where the number of commands does grow, it is managed with command groups (from
+Cobra, the Go CLI's command-line library) rather than by refusing useful
+commands.
 
 ### 2. Canonical names follow the evidence
 
@@ -72,93 +82,154 @@ in the table above, and the others become aliases:
 | Install   | `install`   | `add`                                    |
 | Remove    | `uninstall` | `remove`, `rm`, `erase`, `delete`, `del` |
 | List      | `list`      | `ls`                                     |
-| Describe  | `info`      | `show`, `view`                           |
+| Describe  | `info`      | `show`, `view` (top level only)          |
 | Search    | `search`    | `find`                                   |
+| Update    | `update`    | `upgrade`                                |
 
-`list` beats `ls` four managers to two, and `info` beats `show` four to two, so
-Lola's top-level `lola list` is right and `lola market ls` / `lola mod ls` are
-the ones that move. Both spellings keep working everywhere.
+`uninstall` beats `remove` four managers to three, so it is canonical although
+dnf lacks it. `add` is an alias of `install`, so `lola add <source>` installs;
+`lola cache add` only caches.
 
-### 3. `update` is excluded from cross-manager aliasing
+`list` beats `ls` four managers to two, so `list` is canonical at every level:
+`lola market list` and `lola cache list`, with `ls` accepted by both.
 
-It is the one verb where the managers actively disagree on meaning rather than
-spelling. In dnf, `update` and `upgrade` are the same command. In apt they are
-not: one refreshes the index, the other installs. Aliasing across that
-disagreement makes Lola's behaviour depend on which manager the user learned,
-which is the opposite of the goal.
+`info` beats `show` four to two, so `lola info`, which describes a module, is
+canonical, with `show` and `view` as its aliases. Inside a group the describing
+verb is `show`: `lola market show`, `lola profile show` (a profile is a named
+set of module entries) and `lola trash show` (the trash holds files lola moved
+aside instead of deleting). There `info` and `view` are not accepted, and `lola
+cache` has no describing verb, because `lola info` covers cached modules. The
+full alias table is in the [design
+document](../dev-guide/design/cli-verb-conventions.md#alias-table).
 
-So `update` and `upgrade` are not aliased to each other, and no other manager's
-verb is aliased to either. Each `update` in Lola documents precisely what it
-updates.
+Aliases are **additive and stable**. An alias is never repurposed and never
+collides with a sibling command, and documentation and JSON use the canonical
+name.
 
-The rule governs cross-manager vocabulary only. When Lola renames one of its own
-commands, the old spelling may stay as a compatibility alias of the new name,
-because that alias preserves an existing Lola meaning rather than importing a
-foreign one.
+### 3. `upgrade` is an alias of `update`
 
-This leaves a known divergence rather than fixing it: `lola update` regenerates
-assistant files, which resembles nothing in the other five managers. Renaming it
-is out of scope here and worth its own decision; [ADR: CLI Object
-Model](cli-object-model.md) takes it, renaming the command to `lola render` and
-keeping `update` as a compatibility alias under the rule above.
+`lola update` moves installed modules to the version their sources hold now. It
+then renders them, that is, writes their files for each assistant. It installs
+and removes no module; files a new version no longer ships are listed and
+confirmed before they are deleted. A ref fetched within the `cache_fresh_for`
+setting of `config.yaml` (one day by default) is served from the cache, and
+`--fetch` fetches regardless. There is no
+`render` command: `lola sync`, which makes a scope match its manifest (the list
+of modules it should have), renders at the installed versions.
+
+Users read `update` as update-from-source, and a command that fetches is what
+dnf and npm also call `upgrade`. The apt split (apt is not in the survey
+above), where `update` only refreshes an index, has its own command here: `lola
+market update` refreshes marketplace catalogs. `upgrade` is also accepted by
+`lola market update` and `lola profile update`. `lola cache update`, which
+re-fetches into the cache and leaves installed modules alone, has no alias.
+
+`update` is the one recorded exception to "never repurpose an alias". Before
+the Go CLI's first release, a command named `render` rewrote assistant files
+from the installed versions, and `update` was its alias. `render` was then
+removed and `update` became a command of its own, which fetches. Python lola
+never had `render`, but `update` changes for its users too: there
+`lola update` regenerated assistant files from `.lola/modules/` without
+fetching. No Go command takes its place: neither `sync` nor `update` renders an
+edit made in `.lola/modules/`.
 
 ### 4. Ambiguous verbs are answered, not guessed
 
 Lola has two removal concepts where dnf has one: a module can leave a project
-(`lola uninstall`) or leave the local cache (`lola mod rm`).
+(`lola uninstall`) or leave the cache, its machine-wide copy of fetched modules
+(`lola cache rm`).
 
 At the top level, `remove` and its aliases map to `uninstall`, because in every
 manager surveyed "remove" means removing from the thing you are operating on,
-and for Lola that is the project. The local tier is a cache, which no manager
-empties with `remove`.
+and for Lola that is the project. No manager empties its cache with `remove`.
 
 Inside a command group the object is already named, so the removal aliases map
-to that group's own removal command: `lola mod remove` is `lola mod rm`, and
-`lola market remove` is `lola market rm`. The routing above applies only to
-top-level commands.
+to that group's own `rm`: `lola cache remove`, `lola market remove` and
+`lola profile remove`. The routing above applies only to top-level commands.
+`uninstall` is not an alias of any group's `rm`: `lola cache uninstall` is
+refused with a hint naming `lola cache rm`.
 
-When the module remains in the cache afterwards, Lola says so and names the
-command that would remove it there.
+When the module remains in the cache after an uninstall, Lola says so and names
+the command that would remove it there.
 
 One case is genuinely ambiguous: a top-level removal naming a module that is
-not installed in the project but is present in the cache. Uninstalling would
-do nothing, and removing from the cache is not what the command routes to.
-Lola exits non-zero and names the command that removes the module from the
-cache, rather than picking that operation silently. The rule covers every
-top-level removal spelling, `uninstall` included, so an alias and its canonical
-name always behave identically. Every other top-level removal is an
-`uninstall`.
+not installed in the project but is present in the cache. Lola exits non-zero
+and hints `lola cache rm`, rather than picking that operation silently. The
+rule covers every top-level removal spelling, `uninstall` included, so an alias
+and its canonical name always behave identically.
 
 ### 5. Aliases must be discoverable
 
-Cobra registers aliases but does not complete them, and does not show them in
-help. Both gaps are closed: shell completion offers aliases alongside canonical
-names, and help lists them. An alias a user cannot discover only helps the user
-who already guessed it.
+Cobra registers aliases but does not complete them, and shows them only in the
+aliased command's own help. Lola closes both gaps: parent help lists each
+alias beside its command, and shell completion offers an alias once what is
+typed matches it and not the canonical name.
 
-### 6. User aliases are configurable, in addition to the defaults
+A group run without a subcommand lists its contents (`lola cache`, and so
+`lola mod`, lists the cache, which answers #157); on a terminal, `lola market`
+and a non-empty `lola trash` open a picker by default. A word that is not a
+command is an error that hints where to look, never a silent listing.
 
-Lola gains `lola alias set|list|delete|import`, modelled on `gh`. Two rules:
+### 6. Conventions every command follows
 
-- **A user alias cannot shadow a built-in command.** Otherwise `lola install`
-  means different things on different machines and no bug report reproduces.
-- **The conventional verbs in §2 live in the binary, not in seeded
-  configuration.** A user who clears their config keeps `remove`. The config is
-  additive only.
+- **Scope is resolved by a rule.** A command that writes to a scope (a project
+  or the user's home) takes the first of these that applies:
+
+  1. `--project`, `--user`, `-C <dir>` (the project there) or `--scope`.
+  2. On a terminal, without `-y` or `--json`, the answer to a question
+     (`install`'s picker, which is a terminal menu, or a prompt).
+  3. The project found at or above the current directory.
+  4. `default_scope` in `config.yaml`.
+  5. None: it refuses, with `hint:` lines that name the scopes.
+
+  Four commands do not follow this list:
+
+  | Command | Scope it acts at |
+  |---|---|
+  | `lola profile edit` | never asks; no flag: on at user only: user, even in a project; on at both: both, without `--scope both`; `base` edit outside a project: user; `--project` narrows it |
+  | `lola profile update` | no flag: project and user, where on (from the code, not run) |
+  | `lola migrate` | where the Python lola installed; scope flags do not narrow it |
+  | `lola trash restore` | where the files came from; scope flags do not narrow it |
+
+  The read-only `list` and `info` never ask.
+- **Destructive commands confirm.** A command that removes or deletes asks on a
+  terminal and takes `-y/--yes`; off a terminal it refuses without it. A
+  removal that follows from an `install`, `sync` or `update` asks the same way,
+  except in the cases the assistant file ownership ADR lists. Where a
+  command has `--force`, it overrides safety checks and answers the destructive
+  question. A consent question asks before lola runs a module's code, or
+  accepts entries (the modules a scope lists) that changed since you last
+  trusted them. Neither `-y` nor `--force` answers one; off a terminal only
+  `--trust` does.
+- **Machine output is stable.** `--json` prints one JSON document with
+  snake_case keys, and arrays are `[]` when empty, never `null`. The exception
+  is `completion`, which prints a shell script even with `--json`. `--plain`
+  prints tab-separated lines without color. Help follows `--json` too.
+- **Picks can be repeated.** What `install`'s pickers choose can also be given
+  as flags, and lola prints the equivalent commands.
+- **Errors coach.** An error names the next step where there is one, usually
+  on `hint:` lines, or in a `hints` array under `--json`.
+- **One word for the cache.** User-facing text says "cache", never "store" or
+  "origin".
+- **`-v` means `--verbose`**, never `--version`. The version is printed by
+  `lola version` or `--version`.
 
 ## Rationale
 
-- **The question is empirical.** Five managers, one agreed removal verb between
-  them: none. Any single spelling is wrong for a large share of users, so this
+- **The question is empirical.** The five managers share no removal verb. Any
+  single spelling is wrong for a large share of users, so this
   is not a matter of preference.
-- **Lola's own analogy picks the losing verb.** The architecture doc leads with
-  DNF, and dnf is the one manager without `uninstall`.
+- **Lola's own analogy points away from the canonical verb.** The architecture
+  doc leads with DNF, and dnf is the one manager without `uninstall`, so
+  `remove` has to work too.
 - **Aliases are read-cheap.** A user never sees the spellings they did not type.
   The cost lands on maintainers, in help text and completion, and both are
   mechanical.
 - **Spelling and meaning are different problems.** Aliasing is safe where
-  vocabularies differ and dangerous where they collide. `update` is the only
-  verb in the table that collides.
+  vocabularies differ and dangerous where they collide. `update` collides only
+  with apt, whose index refresh is a separate command in Lola.
+- **A tool that writes files must not guess.** A wrong scope or an unasked
+  deletion is hard to notice and to undo.
 - **Two removal concepts is a model question, not a CLI question.** The CLI can
   route the common case and name the other, but the underlying split is the same
   one #48 raises about registry and cache.
@@ -169,22 +240,32 @@ Lola gains `lola alias set|list|delete|import`, modelled on `gh`. Two rules:
 
 - Someone arriving from dnf, apt, npm, pip, cargo or gem can type their own
   removal verb and have it work
-- `lola list` and `lola mod list` stop disagreeing about the same operation
+- `lola list` and `lola cache list` stop disagreeing about the same operation
 - #137 and #157 are both answered by one rule rather than two patches
 - Aliases become discoverable through completion and help, which is what makes
   them worth having
+- A script can rely on one output shape (`completion` excepted) and one consent
+  rule
 
 ### Negative Consequences
 
 - Every accepted alias is API. Removing `del` later breaks whoever used it, so
   the set should be argued once rather than grown casually
-- Five spellings of one operation makes documentation choose a voice; docs
+- Six spellings of one operation makes documentation choose a voice; docs
   should use canonical names throughout or they teach the aliases by accident
-- `lola update` keeps a meaning no other manager would predict, and this ADR
-  names that without fixing it
-- A user alias system is a support surface: bug reports need to say whether an
-  alias was involved
-- Completion output grows, and a long completion list is its own kind of noise
+- `lola update` means something different from the Python command of that name,
+  and no alias can soften a change of meaning
+- apt users mean "refresh the index" by `update`, and Lola does something else.
+  The failure is not silent: it installs and removes no module, and at project
+  scope changed content, except from your own profiles, is shown and must be
+  trusted before it is written
+- `--pre-install` and `--post-install` now run a file given relative to the
+  current directory, with no consent question, where the Python required a path
+  inside the module
+- Python CLI compatibility is not a goal, so some Python spellings are refused;
+  [CLI Object Model](cli-object-model.md) lists them
+- A script that installs into a directory with no project yet must now name a
+  scope, unless `config.yaml` sets `default_scope`
 
 ## Alternatives Considered
 
@@ -200,18 +281,22 @@ Lola gains `lola alias set|list|delete|import`, modelled on `gh`. Two rules:
 ### Alternative 2: Ship the aliases as default configuration
 
 - Description: Seed the conventional verbs into the user config at first run.
-- Pros: One mechanism instead of two; users can edit the defaults.
+- Pros: No alias table in the code; users can edit the defaults.
 - Cons: Behaviour becomes dependent on config state, so a cleared config removes
   verbs the documentation promises, and support cannot assume a baseline.
 - Reason for rejection: Defaults that live in mutable state are not defaults.
 
-### Alternative 3: Alias `update` and `upgrade` to each other
+### Alternative 3: Keep `update` and `upgrade` apart
 
-- Description: Accept both spellings, as dnf does.
-- Pros: Matches dnf and npm; one less thing to remember.
-- Cons: apt users mean "refresh the index" by `update`, and Lola would do
-  something else. The failure is silent and lands on the user's project.
-- Reason for rejection: The two words disagree about meaning, not spelling.
+- Description: Accept neither as an alias of the other, and keep a separate
+  `render` command for regenerating assistant files.
+- Pros: Nobody's idea of `update` or `upgrade` is assumed; apt users are not
+  surprised.
+- Cons: A user typing `update` expects newer versions, and a `render` command
+  could not fetch them. The only way to move an installed version would be
+  `lola sync --update`, and `sync` also installs and removes modules to match
+  the manifest.
+- Reason for rejection: The expectation the two words share is the common one.
 
 ### Alternative 4: Make `remove` an error that names both options
 
@@ -219,39 +304,47 @@ Lola gains `lola alias set|list|delete|import`, modelled on `gh`. Two rules:
 - Pros: Never does the wrong thing; teaches the model.
 - Cons: The common case has an obvious answer, and an error for the common case
   is not "just works".
-- Reason for deferral: Kept for the one ambiguous case in §4, not for
-  `remove` itself.
+- Reason for rejection: The error is used only for the one ambiguous case in
+  §4, not for `remove` itself.
+
+### Alternative 5: User-configurable aliases
+
+- Description: A `lola alias set|list|delete|import` command modelled on
+  [`gh alias`](https://cli.github.com/manual/gh_alias), in addition to the
+  built-in aliases.
+- Pros: Users can define their own shorthand, and presets can be shared.
+- Cons: A new piece of configuration to support, and bug reports would have to
+  say whether an alias was involved.
+- Reason for rejection: The Go CLI has no `lola alias` command. Built-in
+  aliases answer the open issues, and a shell alias serves personal shorthand.
+  A later proposal should not let a user alias shadow a built-in name, and
+  should keep the built-in aliases out of user configuration.
 
 ## Implementation Notes
 
-Aliases first, since they are self-contained and answer the open issues.
+The Go CLI implements this decision. A test pins the published alias table, so
+adding or changing an alias is a deliberate edit.
 
-1. Add the §2 alias sets with Cobra `Aliases`, plus completion and help support.
-   This is where #137 closes.
-2. Reconcile `ls` and `list` across `lola`, `lola market` and `lola mod`, with
-   both spellings accepted at every level.
-3. Give `lola mod` a default action that lists modules when invoked with no
-   subcommand. Aliases alone do not make anything run by default, so this is
-   where #157 closes.
-4. Add command groups once the surface justifies it.
-5. Add `lola alias` last. It is the only part that needs new configuration, and
-   the defaults must ship before a user alias system can be described as
-   additive.
+These decided changes to the command line land before or with the code:
 
-Step 2 changes documented command names. The old spellings keep working, so the
-change is additive, but the CLI reference and any tutorial content need updating
-in the same release or they teach the wrong canonical form.
+- `lola search` matches skill, command and agent names as well as module names,
+  descriptions and keywords (decided; not yet in lola-go).
+- `install --hooks-once`, which the Python has, runs install hooks once for all
+  assistants (decided; not yet in lola-go).
+- A marketplace can be disabled and kept (decided; not yet in lola-go).
+- Plain `http://` sources need an explicit opt-in (decided; not yet in
+  lola-go).
+- `--pre-install` and `--post-install` scripts are shown and consented to,
+  bound to their sha256 (decided; not yet in lola-go).
 
-`lola mod search` is already documented as a deprecated alias for `lola search
---mod`, so a precedent exists for retiring a spelling without breaking it.
+Python lola users move their installed state once with `lola migrate`.
 
 ## References
 
 - Issue #137 — `list` and `remove` as alternatives for `ls` and `rm`
 - Issue #157 — make `ls` the default for `lola mod`
-- Issue #56 — LLM-friendly `--help`
+- Issue #56 — LLM-friendly `--help`; `lola help --all` and `lola help --json`
+  print the whole command surface
 - Issue #48 — mental model and terminology, including registry versus cache
-- [ADR: Extension Architecture](extension-architecture.md) — extensions
-  contribute commands, so the alias rule has to reach them
-- [`gh alias`](https://cli.github.com/manual/gh_alias) — the user alias model,
-  including `import` from YAML
+- [ADR: CLI Object Model](cli-object-model.md) — what each command acts on
+- [Design: CLI Verb Conventions](../dev-guide/design/cli-verb-conventions.md)
