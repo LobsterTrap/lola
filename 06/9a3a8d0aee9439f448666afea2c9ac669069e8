@@ -1,0 +1,19 @@
+docs/adr/trust-and-consent.md
+  s_28e3371271afdc::t_4556b45856189d 1-359
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "069a3a8d0aee9439f448666afea2c9ac669069e8",
+  "prompts": {},
+  "sessions": {
+    "s_28e3371271afdc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6b5bb8d6-642e-44a3-ac2d-c323cec401cc",
+        "model": "unknown"
+      },
+      "human_author": "Trevor Vaughan <peiriannydd@gmail.com>"
+    }
+  }
+}
