@@ -1,499 +1,415 @@
 # ADR: Assistant File Ownership
 
 **Status**: Proposed
-**Date**: 2026-08-25
-**Last Updated**: 2026-10-08
-**Authors**: trevor-vaughan
+**Date**: 2026-12-28
+**Last Updated**: 2026-12-28
+**Authors**: Trevor Vaughan
 **Reviewers**:
-
-----
-> 🦾 Written with LLM assistance [claude-opus-5]
-> 💪 Reviewed by a human before submission
-----
 
 ## Context
 
-Class, function and file names in this section and in References describe the
-current Python implementation. The Decision is stated as behaviour, which any
-implementation of Lola, including a future Go one, must provide.
+`lola install` writes files that an AI assistant reads. Some of the places it
+can write to belong to the user. The Python CLI copies a module's `AGENTS.md`
+into the user's `CLAUDE.md`, `GEMINI.md` or `AGENTS.md`. Those files are
+maintained by hand, often checked into git, and loaded on every turn. Issue
+#158 reports the volume of material added. Issue #148 reports a tracked
+`AGENTS.md` that changes whenever a module does.
 
-Lola generates assistant files on install. Two reports say it generates some of
-them in files it does not own.
+The Go rewrite of Lola (lola-go), which will replace the Python code, delivers
+module content without adding it to those files. This ADR records what it does
+and where that falls short.
 
-Issue #158 describes `lola install` inlining a module's entire `AGENTS.md` into
-the user's own `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`. These are files the user
-maintains by hand and every assistant reloads on every turn. At user scope
-`ClaudeCodeTarget.get_instructions_path` resolves to `~/.claude/CLAUDE.md`, so
-material installed for one project is loaded in every unrelated one.
-
-Issue #148 describes the same behaviour from a maintainer's position. The
-maintainer checks `AGENTS.md` into git and uses `lola sync` to recommend modules
-to contributors. Injected content makes the tracked file change whenever a skill
-changes or a contributor pins a different version, and contributors who do not
-use Lola get a file describing modules they do not have.
-
-The current behaviour is not unmarked. `ManagedInstructionsTarget` wraps
-everything it adds in HTML comment delimiters, one pair around the whole section
-and one pair per module, and `remove_instructions` deletes a module's block
-cleanly. Removal works. What the markers do not change is that the content
-itself is copied into a file the user owns, so the file still changes size and
-still churns in version control.
-
-### The content is redundant
-
-Both reports are about where the content goes. The prior question is whether it
-needs to go anywhere.
-
-Every target Lola supports discovers skills on its own and reads each skill's
-`description` frontmatter to decide when to load it. Verified against each
-host's current documentation, the skill directories each host reads are:
-
-- `claude-code`: `.claude/skills/`
-- `cursor`: `.cursor/skills/`, `.claude/skills/`, `.agents/skills/`
-- `opencode`: `.opencode/skills/`, `.claude/skills/`, `.agents/skills/`
-- `copilot-cli`: `.github/skills/`, `.claude/skills/`, `~/.copilot/skills/`
-- `copilot-vscode`: inherits `copilot-cli` paths by subclassing
-- `openclaw`: `<workspace>/skills/`, `<workspace>/.agents/skills/`
-- `gemini-cli`: `.gemini/skills/`, `.agents/skills/`, and the same pair
-  under `~/` at user scope
-
-A module-level instructions blob that lists a module's own skills therefore
-restates metadata the host already parses, and charges the user's context
-budget for it on every turn. `examples/git-module/module/AGENTS.md` is exactly
-this: four bullets naming a skill, two commands and an agent, every one of
-which every target discovers unaided.
-
-`gemini-cli` is the most recent addition to that list. Agent Skills shipped as
-an experimental preview in Gemini CLI v0.23.0 and became enabled by default in
-v0.26.0. Before then `GEMINI.md` was the only way skills reached Gemini CLI,
-which is why Lola's `gemini-cli` target renders skills into a managed section
-of `GEMINI.md` today.
-
-### `AGENTS.md` is the wrong name for the payload
-
-`lola install` copies the module into the consumer's repository at
-`.lola/modules/<name>/`. Copilot reads `AGENTS.md` files stored anywhere in a
-repository, taking the nearest one in the directory tree, and OpenCode walks up
-from the working directory loading them. So when an agent works on files under
-`.lola/modules/<name>/`, that module's `AGENTS.md` becomes its governing
-instructions — unmarked, unintended, and outside the reach of
-`remove_instructions`. The blast radius is narrow, but it exists whether or not
-Lola injects anything.
-
-The name also makes intent unreadable. `Module.has_instructions` is derived from
-whether `AGENTS.md` exists and is non-empty, so an author who writes one for
-human contributors gets it injected into every consumer's context file as a side
-effect. Presence is being read as intent.
-
-The codebase already carries the confusion, twice, for opposite things:
-`models.py` defines `INSTRUCTIONS_FILE = "AGENTS.md"` as a **source** Lola
-reads, and `OpenCodeTarget` defines `INSTRUCTIONS_FILE = "AGENTS.md"` as a
-**destination** Lola writes.
-
-Lola reads two module formats. The legacy layout keeps instructions at
-`module/AGENTS.md`. An Agent Plugins 1.0 package, the default `lola mod init`
-layout, declares its instructions as a manifest path under an extension
-namespace; today the loader also falls back to `dev.getlola/AGENTS.md` when
-none is declared
-([ADR: Agent Plugins Format](agent-plugins-format.md)).
-
-### The targets do not agree with each other today
-
-| Target        | Skills                      | Instructions              |
-|---------------|-----------------------------|---------------------------|
-| `cursor`      | `.cursor/skills/`           | `.cursor/rules/` (`.mdc`) |
-| `claude-code` | `.claude/skills/`           | `CLAUDE.md`               |
-| `opencode`    | `.opencode/` directories    | `AGENTS.md`               |
-| `gemini-cli`  | `GEMINI.md` managed section | `GEMINI.md`               |
-
-At user scope `claude-code` writes `~/.claude/CLAUDE.md` and `gemini-cli`
-writes `~/GEMINI.md`.
-
-The Cursor target already works the way this ADR proposes.
-`CursorTarget.generate_instructions` writes one `.mdc` file per module with
-`alwaysApply: true`, in a directory Lola owns, and `remove_instructions` deletes
-that file. Nothing of the user's is touched.
+- A **target** is Lola's integration with one assistant, selected with `-t`.
+  The target's **root** is the project, or at user scope the directory the
+  assistant's user files live under, usually the home directory.
+- A **component** is one skill, command, agent, rule, MCP server or hook of a
+  module. A **rule** is a markdown file in a module's `rules/` directory that
+  the assistant loads in every session.
+- A **plugin** is a module packaged in an assistant's plugin format or as an
+  Agent Plugins package (see References).
+- A **hook group** is one entry in a Claude Code settings file: a matcher and
+  the commands it runs.
+- The **ledger** is Lola's record of each file and setting it wrote:
+  `.lola/lock.json` in a project, `$XDG_STATE_HOME/lola/lock.json` at user
+  scope.
+- `.lola/project.yml` lists a project's modules. **`lola sync`** makes the
+  installed files match that list; `lola update` moves modules to newer
+  versions.
+- The **trash** is Lola's own, under `$XDG_STATE_HOME/lola/trash`, not the
+  desktop's.
+- **Consent** is the user's approval, asked for on a terminal or given with
+  `--trust`, of particular executable content. Section 3 lists what it covers.
 
 ## Decision
 
-**Lola writes generated content only into paths it owns. Module instructions are
-opt-in, and reach each assistant through that assistant's own documented
-always-on mechanism.**
+**Lola records every file and setting it writes in a ledger, and updates or
+removes only what is recorded there. It delivers a module's always-on context
+as separate rule files, not by adding text to `CLAUDE.md`, `GEMINI.md` or
+`AGENTS.md`. Different content already at a destination is a conflict, which
+stops the command unless the user passes `--force`.**
 
-Commands, agents and MCP servers are unaffected. Skills are unaffected on every
-target except `gemini-cli`, whose skills move out of `GEMINI.md` into the skills
-directory Gemini CLI now discovers (section 5).
+In lola-go today this does not hold in every case: identical content the user
+wrote first is recorded and later removed as if Lola wrote it, and a symbolic
+link can lead a write to a file Lola otherwise leaves alone. Such exceptions are
+listed under Known gaps. Behaviour marked "(decided; not yet in lola-go)" is not
+in the code today.
 
-### 1. The module's instructions file is renamed
+### 1. Ownership
 
-`module/AGENTS.md` becomes `module/INSTRUCTIONS.md`.
+In a shared JSON or TOML file, ownership is per entry: one MCP server, one
+hook group or one list member. The rest of the file stays the user's.
 
-`AGENTS.md` is an ecosystem convention with an established meaning — a file
-hosts themselves read. `INSTRUCTIONS.md` carries no prior meaning, so nobody
-creates one by accident: presence *is* intent, and no manifest flag is needed to
-express it. After the rename a module's `AGENTS.md` means what the ecosystem
-says it means — instructions for agents working *on the module* — and a module
-shipping both files is correct.
+What happens at a destination depends on what is there:
 
-The rename applies only to the file Lola reads from a module. OpenCode's own
-`AGENTS.md` is a host file, not a module source, and the rename does not affect
-it.
+| Already there | What Lola does |
+|---|---|
+| nothing | writes it and records it |
+| different content Lola did not write | conflict: changes nothing; `--force` overwrites it |
+| a file or MCP server identical to what Lola would write | adopts it: records it without rewriting it |
+| an identical hook group | conflict; `--force` adopts it |
+| a file or MCP server Lola wrote and the user then edited | conflict; `--force` overwrites or deletes it |
+| a hook group Lola wrote and the user then edited | no conflict: reports the group as missing and leaves the edited one |
 
-The rename covers the legacy layout. In an Agent Plugins package the
-instructions source is the path its manifest declares, as the Agent Plugins
-Format ADR defines; sections 3 to 6 apply to that content unchanged. A
-`dev.getlola/AGENTS.md` that the manifest does not declare is not delivered;
-see Implementation Notes.
+- Adopted content is removed on uninstall like any other, even though the
+  user wrote it first. That includes an MCP server the user had already added
+  to `.mcp.json`. An identical hook group is a conflict to avoid this.
+- `lola uninstall --keep-edits` leaves edited files in place.
+- For an edited hook group, `install --force` adds the original group again
+  beside it.
+- When the `agents` or `codex` target installs a skill into `.agents/skills/`,
+  which several assistants read, Lola does not write a second copy for `cursor`,
+  `copilot`, `gemini-cli`, `opencode`, `windsurf` or `openclaw`.
 
-### 2. A legacy `AGENTS.md` is not injected
+Install has no check that protects the user's `CLAUDE.md`, `GEMINI.md` or
+`AGENTS.md` by name. No target is set up to write to them, but a symbolic link
+can lead a write there (section 4).
 
-A legacy-layout module with `module/AGENTS.md` and no `module/INSTRUCTIONS.md`
-warns at `lola mod add` and at `lola install`, names the rename as the fix,
-and installs its skills, commands and agents normally. Its instructions are
-not installed.
+Three things are outside these rules:
 
-There is no override flag. The fix is renaming one file; an override would be a
-permanent feature preserving a transitional ambiguity.
+- Install scripts are ordinary programs and can change any file.
+- `lola tidy` moves to the trash what Lola does not manage in the directories
+  and MCP server lists it writes into. It does not move `CLAUDE.md`,
+  `GEMINI.md` or `AGENTS.md`.
+- `lola migrate` imports a Python CLI installation.
 
-### 3. Each target uses its own always-on mechanism
+### 2. Always-On Context as Rules
 
-Where `INSTRUCTIONS.md` is delivered, and whether a user-authored file is
-touched:
+A module ships always-on context as `rules/*.md`. Each target that can load
+rules natively does so; the design page lists where each one writes. `codex`,
+`openclaw` and `agents` deliver no rules, and `cursor` delivers none at user
+scope. Install reports each rule they skip. For `gemini-cli`, Lola writes for
+Gemini CLI 0.40 or later.
 
-- `cursor`: `.cursor/rules/<module>-instructions.mdc` with
-  `alwaysApply: true`. No user file.
-- `copilot-cli`: `.github/instructions/<module>.instructions.md` with
-  `applyTo: "**"`. No user file.
-- `copilot-vscode`: inherited from `copilot-cli`. No user file.
-- `opencode`: `.opencode/lola/<module>.md` plus a glob in `opencode.json`.
-  No user file.
-- `openclaw`: not delivered; install reports it. No user file.
-- `claude-code`: `.claude/lola/<module>.md` plus one `@` line in `CLAUDE.md`.
-- `gemini-cli`: `.gemini/lola/<module>.md` plus one `@` line in `GEMINI.md`.
+What happens to an `AGENTS.md` or `INSTRUCTIONS.md` at a module's root:
 
-`cursor` already behaves this way and does not change. The `opencode.json` write
-follows the precedent Lola already sets when merging MCP server entries into
-`.vscode/mcp.json` and the other host MCP configs: machine-owned
-configuration, not prose. OpenCode documents
-the `instructions` array, including globs, as the supported way to load extra
-instruction files. Because Lola's entry is a glob, it is added when the first
-instructions-shipping module is installed and removed when the last one is
-uninstalled, and is not rewritten for the modules in between. Other entries in
-the array are left untouched.
+- Beside other content, it is not delivered. `lola install` does not mention
+  this. `lola check` and `lola info` do, and suggest moving the file to
+  `rules/`, except for a plugin or a module whose `lola.yml` lists
+  `components.rules`.
+- When `AGENTS.md` is the module's only content, it is converted to a `rules/`
+  file as the module is added to the cache, Lola's local copy of each fetched
+  module (decided; not yet in lola-go, which refuses such a module).
+- An Agent Plugins package can declare an instructions file in its manifest,
+  in the section for one assistant or tool. That file is delivered as a rule.
 
-`openclaw` paths are relative to an OpenClaw workspace, not to a project
-repository. Lola resolves the workspace from `lola install --workspace`: no
-value means `~/.openclaw/workspace`, a bare name selects
-`~/.openclaw/workspace-<name>`, a path is used as given, and `--scope user` is
-the default workspace. Within a workspace OpenClaw injects always-on content
-only from fixed bootstrap files at the workspace root (`AGENTS.md`, `SOUL.md`
-and similar), which the user owns. Its bundled `bootstrap-extra-files` hook can
-load more, but only after the user enables it in OpenClaw's own configuration,
-and only files with those same basenames. Neither is a Lola-owned path that
-loads without user action, so `openclaw` continues to deliver no instructions,
-as it does today. Its skills are unaffected.
+### 3. Hooks, MCP Servers and Permissions
 
-A target that cannot deliver instructions reports that at install time. No
-target writes an owned file that nothing will read.
+This section covers content that runs commands or loosens an assistant's
+permission checks. Consent covers only part of it today:
 
-### 4. `claude-code` and `gemini-cli` get a pointer, not an index
+| Content | Consent question today |
+|---|---|
+| a module's install hooks and a project's install scripts | yes |
+| scripts given with `--pre-install` or `--post-install` | no; a question bound to the script's sha256 is decided, but not yet in lola-go |
+| install scripts in the user's own `config.yaml` | no |
+| Claude Code hooks, from a hooks file or a skill's, command's or agent's frontmatter | yes |
+| MCP servers defined inline in a Claude Code agent's frontmatter | yes |
+| a module's MCP servers (`mcps.json`; `mcp.json` in an Agent Plugins package; `.mcp.json` in a Claude Code plugin) | no |
+| `allowed-tools` in a skill, command or agent | no; warning for `claude-code` only |
+| `permissionMode` in an agent | no; `claude-code` warns; Cursor, Gemini CLI and Codex drop the key with a warning |
+| `sandbox_mode` in a Codex agent, including `danger-full-access` | no, and no warning |
+| `permission` in an OpenCode agent, including `allow` | no, and no warning |
+| shell lines in a skill or command | no |
 
-Both hosts resolve `@path` imports inside their context file. The reference is
-one `@` line per instructions-shipping module, inside the existing markers:
+A module's MCP servers are written to the target's MCP configuration
+(`.mcp.json` for Claude Code), which a project may commit. The install report,
+`lola install --dry-run` and `lola info` show each server's command and
+arguments, or its URL. They do not show its `env` or `headers`, so a setting
+such as `NODE_OPTIONS=--require=/tmp/x.js` is not visible there. In a project,
+`sync` and `update` ask a separate question before applying changed module
+content, except for modules from one of the user's own profiles, or from a
+remote profile turned on directly (one that a project's bundle names is
+reviewed with the bundle); for a changed server, that question does show `env`.
 
-```markdown
-<!-- lola:instructions:start -->
-@.claude/lola/git-module.md
-<!-- lola:instructions:end -->
-```
+How long consent lasts, and that it survives uninstall, is specified in the
+trust and consent ADR, proposed separately.
 
-`gemini-cli` uses the same shape in `GEMINI.md`, pointing at
-`.gemini/lola/<module>.md`.
+Only the `claude-code` target installs hooks and inline MCP servers. Where they
+are written decides who else gets them:
 
-There is no generated `index.md`. #148 is about content churn — the tracked file
-changing when a skill or a version changes — and direct lines already prevent
-that, because a line changes only when the set of instructions-shipping modules
-changes. An index would additionally absorb set churn, which is rare now that
-instructions are opt-in, at the cost of a generated file, a resolution hop, and
-a context file that no longer shows what it loads.
+- **A hooks file** (`hooks/hooks.json` in a Claude Code plugin) is written to
+  `.claude/settings.local.json` in a project, or `~/.claude/settings.json` at
+  user scope. If git tracks or does not ignore `settings.local.json`, or Lola
+  cannot tell, the hooks are skipped and reported; `--force` writes them
+  anyway.
+- **Frontmatter hooks and inline MCP servers** stay in the component's file
+  under `.claude/skills/`, `.claude/commands/` or `.claude/agents/`. A project
+  may commit those files, and Lola makes no git check for them. The consent
+  report is misleading here: it names `.claude/settings.local.json`.
 
-### 5. Scope rules
+### 4. Symbolic Links
 
-`claude-code` and `gemini-cli` instructions are **project scope only**. At
-`--scope user` the pointer would have to go in `~/.claude/CLAUDE.md` or
-`~/.gemini/GEMINI.md`, which Lola does not write, and writing the owned file
-without the pointer would leave content nothing reads. Lola writes nothing and
-says why. Skills installed at user scope are still found, because both hosts
-read their user skills directory without being told.
+Lola writes through symbolic links, to directories and to files, whoever
+created them. This keeps dotfile setups working. It also means a link committed
+to a repository decides where a write lands.
 
-`gemini-cli` skills are written to `.gemini/skills/`, or `~/.gemini/skills/`
-at user scope, instead of a managed section of `GEMINI.md`. This requires
-Gemini CLI v0.26.0 or later, the first release with Agent Skills enabled by
-default; the minimum is recorded in the `gemini-cli` target's maintainer
-documentation and in the user-facing target documentation. Lola never writes
-loose skills into the shared `.agents/skills/` alias: Cursor, OpenCode,
-OpenClaw and Gemini CLI all read it, so two targets installing into it would
-share one directory and uninstalling one would remove skills the other still
-expects.
+**Links that lead outside the target's root.** Three limits apply (decided; not
+yet in lola-go):
 
-That rule is about loose entries in a shared directory, not about the
-`.agents/` tree. An Agent Plugins module that declares no `targets` installs by
-default to the shared Agent Plugins location, `.agents/plugins/<name>/`, or
-`~/.agents/plugins/<name>/` at user scope, following the example in section
-9.1 of the Agent Plugins specification; that default is decided separately
-(PR #243). There Lola owns the whole per-plugin directory: it is recorded with
-the installation, nothing else writes inside it, and uninstall removes it as a
-unit. Uninstalling one plugin cannot remove another's files, so the argument
-against `.agents/skills/` does not apply, and `.agents/plugins/<name>/` is an
-owned path under this ADR.
+- Lola shows the redirection in default output, as
+  `path (via symlink → /resolved/path)`. Today it appears only with `-v`,
+  `--plain` or `--json`.
+- Lola does not adopt a file there that it did not write. Today it does.
+- Uninstall does not delete a file there that Lola did not write. Today it
+  deletes one it adopted.
 
-With that change no install or update adds content to a user-authored file at
-user scope; the only user-level edits left are migration removing Lola's own
-legacy blocks. The `gemini-cli` exception previously recorded here is
-withdrawn. Dropping user-scope instructions for `claude-code` and `gemini-cli`
-is a **breaking change**; see Negative Consequences.
+**Links that stay inside the root.** The limits above do not cover these, and
+no decision has been taken on them. For example, a repository can commit the
+link `.claude/commands/a.md -> ../../CLAUDE.md`. Installing a module that has a
+command `a` then does this:
 
-### 6. No configuration is added
+- If `CLAUDE.md` does not exist, a plain `install` creates it with the
+  command's content.
+- If it exists, `install` reports a conflict, and `--force` overwrites it.
 
-`--append-context` is deleted rather than aliased. No `instructions.mode` or
-`instructions.targets` setting is introduced. With nothing written to a
-user-authored file unless a module declares instructions, and only two targets
-touching one at all, there is no knob worth offering.
+**Uninstall and links.** Uninstall deletes the file Lola wrote through a link.
+If the destination itself was a link to that file, the link is removed too,
+even when the user made it. A link to a directory is kept.
+
+### 5. Removal and Recovery
+
+Uninstall removes what the ledger records for the module, adopted content
+included. It also removes directories this leaves empty, such as
+`.claude/commands/`, even if the user created them.
+
+`sync`, `update` and `install` remove files too: ones a new version no longer
+ships, ones for a target or component the user dropped, and, for `sync`, ones
+for a module that `project.yml` no longer lists.
+
+Two checks limit what an altered ledger can delete. These commands refuse to
+run when `.lola/lock.json` is tracked by git, or when it records a path outside
+the target's root. A record that is not tracked and names another file inside
+the root, with its current hash, is believed, and that file is deleted.
+
+**An unchanged file Lola wrote or adopted is deleted outright, with or without
+`--force`.** These commands put content in the trash instead, and
+`lola trash restore` brings it back:
+
+- `--force` on `install`, `sync`, `update` or `uninstall` copies a file that
+  was edited or that Lola did not write. For an entry in a shared settings
+  file, it copies the whole file. If the destination is itself a link to a
+  file inside the root, only the link is copied and the content is lost.
+- `lola tidy`, `lola migrate` and `lola profile rm` (which deletes a profile, a
+  named list of modules) move what they take out of place.
+
+Lola asks before most removals; `-y` or `--force` answers yes. In the cases
+below it does not ask about the removal as such, although another prompt may
+list it. The removed content does not go to the trash:
+
+- an MCP server or hook entry that a new module version no longer ships;
+- a file a new version no longer ships, when `lola install` re-reads the
+  module's changed source. On a terminal, the summary shown before installing
+  lists the file and asks whether to apply all changes. Without a terminal
+  nothing is asked. (`sync` and `update` do ask about this removal.);
+- a module's rule files, on `lola install --no-rules` without a terminal;
+- files dropped by editing `selections.yaml` (the saved component picks) by
+  hand, at the next `sync`, `install` or `update`;
+- rule files, after setting `rules: false`, at the next `sync` or `update`, and
+  at user scope also at a plain `lola install`;
+- installed hooks, and the components that carry them, when the user does not
+  consent to their current form, or there is no terminal to ask on;
+- installed hooks, when git no longer ignores `settings.local.json`, at the next
+  `install`, `update` or `sync`, with or without a terminal;
+- a target's own copy of a skill that `.agents/skills/` now delivers, at the
+  next `sync`.
+
+### 6. MCP Server Names
+
+MCP server names are written as the module declares them. Prefixing them would
+break the `mcp__<server>__<tool>` names that skills refer to. Two servers with
+one name in one module are an error. Two modules that want a server under one
+name are a conflict that `--force` does not override, even when the two
+definitions are identical.
 
 ## Rationale
 
-- **The cheapest fix for redundant content is not to generate it.** The prior
-  design answered "where should this content go" with indirection for every
-  target. Verifying the hosts first showed every one of them discovers skills
-  unaided, which removes the question rather than answering it.
-- **A package manager owns its own namespace.** DNF does not append to
-  `/etc/profile`; it installs into paths it can list, verify and remove.
-- **The pattern is already in the codebase.** Cursor's `.mdc` approach is not a
-  new design to be proven; it is in use today, and neither report names it.
-- **Opt-in by naming beats opt-in by flag.** A file nobody creates by accident
-  encodes intent without new configuration to document, discover or maintain.
-- **Global scope is the sharpest edge.** A project-scoped write shows up in `git
-  status`. Writing `~/.claude/CLAUDE.md` does not, and it affects work that has
-  nothing to do with the module.
-- **This is the same principle as extension sandboxing.** Host-mediated
-  effects say an extension does not choose what gets written or where. Owning
-  the namespace says the same thing about the host's own output.
+- Instruction files are the user's. A marked block can be removed cleanly, but
+  while it is there the file is larger, churns in version control and mixes a
+  third party's text with the user's own.
+- Creating one has side effects. By default Claude Code reads a repository's
+  `AGENTS.md` only when there is no `CLAUDE.md`, so a `CLAUDE.md` created to
+  hold a pointer would silently stop `AGENTS.md` from loading.
+- Native loading needs no pointer. Each assistant that receives rules has a
+  directory or a configuration list for them.
+- "Rules" says what the files do. `INSTRUCTIONS.md` reads like installation
+  instructions.
+- A ledger is checkable. Uninstall and update act on recorded paths and hashes
+  instead of finding content inside a user's prose.
+- Consent is per user, so its effect should be too. A hook written to a
+  committed file extends one user's consent to everyone who clones the
+  repository. The git check on `settings.local.json` exists for this reason.
 
 ## Consequences
 
 ### Positive Consequences
 
-- A tracked `AGENTS.md`, `CLAUDE.md` or `GEMINI.md` stops changing when module
-  versions change, so `lola sync` becomes usable in a shared repository
-- Most modules stop consuming context on every turn for content their host
-  already derives from skill frontmatter
-- Uninstall deletes the module's owned file. Beyond that, `claude-code` and
-  `gemini-cli` remove the module's one pointer line, and `opencode` removes its
-  glob when the last instructions-shipping module goes. No uninstall has to
-  find and cut module content out of a user's prose
-- A module's `AGENTS.md` stops being ambient instructions inside
-  `.lola/modules/`
-- User scope stops leaking one project's context into every other project, and
-  no install or update adds content to a user-authored file at user scope
-- No new configuration surface is created
+- A tracked `CLAUDE.md`, `GEMINI.md` or `AGENTS.md` does not change when
+  modules are installed, updated or removed, unless a link leads a write to it.
+- Uninstall works from recorded paths and hashes, and stops on an edited file
+  or MCP server instead of discarding the edit.
+- Dotfile setups built from symbolic links keep working.
+- One module's MCP server cannot silently replace another's.
 
 ### Negative Consequences
 
-- Breaking change for module authors: every module shipping `AGENTS.md` must
-  rename it, and until it does, its instructions are silently not delivered —
-  mitigated by a warning at both `mod add` and `install`, but it is still a
-  behaviour change users did not ask for
-- Behaviour change for existing installs: content currently inside a managed
-  block has to be removed from files the user owns
-- One more layer of indirection for a `claude-code` or `gemini-cli` reader,
-  who must follow the pointer to see what a module contributes
-- **Breaking change for `claude-code` and `gemini-cli`.** User-scope
-  instructions, which both have today, are dropped: `--scope user` no longer
-  writes `~/.claude/CLAUDE.md` or a global `GEMINI.md`, and reports that
-  instructions are project scope only. On `lola update` and `lola uninstall`,
-  migration removes Lola's old managed sections from those user-level files
-  under the same rules as every other legacy block
-- **Breaking change for `gemini-cli`.** Skills move from `GEMINI.md` to
-  `.gemini/skills/` and `~/.gemini/skills/`, so Gemini CLI v0.26.0 or later is
-  required; earlier releases cannot discover skills from a directory
-- `openclaw` still receives no instructions
-- Five delivery mechanisms to maintain and test instead of one, because each
-  follows its host rather than a Lola convention
+- Some removals happen without a removal question (section 5).
+- Breaking change for module authors: `AGENTS.md` beside other content is no
+  longer delivered. They must move it to `rules/`.
+- Upgrading from the Python CLI leaves its blocks in the instruction files, and
+  assistants keep loading them. `lola migrate` lists each block for the user to
+  delete. If the module now ships the same text as a rule, it is loaded twice
+  until then.
+- Converting an `AGENTS.md`-only module (decided; not yet in lola-go) turns
+  that file into always-on context, even if it was written as contributor
+  notes.
+- A module's root `AGENTS.md` is still copied into a project's
+  `.lola/modules/<name>/`. An assistant that reads nested `AGENTS.md` files may
+  load it when working on files there.
+- `codex`, `openclaw` and `agents` receive no always-on context, and `cursor`
+  receives none at user scope.
+- A deleted, unchanged file is recovered by reinstalling, which needs the
+  same version to still be in the cache or fetchable.
+
+#### Known gaps
+
+Files Lola writes or deletes against the intent of this ADR:
+
+- A link inside the root can make `install` create `CLAUDE.md`, or any other
+  file in the root, and make `--force` overwrite it (section 4).
+- `--force` through such a link saves only the link to the trash, not the
+  content it overwrites or deletes.
+- An ignored `settings.local.json` that links to a committed `settings.json`
+  gets hooks written into the committed file.
+- A link in a checked-out repository can lead writes to any place the user can
+  write, not only the home directory. There Lola creates files, edits shared
+  settings files, adopts and later deletes identical files, and with `--force`
+  overwrites files. Default output does not show it today, with or without
+  `--dry-run`; `-v`, `--plain` and `--json` do.
+- Uninstall removes files and MCP servers the user wrote before Lola adopted
+  them, directories the user created that become empty, and a user's link to a
+  file Lola wrote.
+- A hook group the user edited is left behind on uninstall and keeps running.
+- An untracked `lock.json` that has been altered can make Lola delete any file
+  inside the root. At user scope the root is usually the home directory.
+
+Content that runs commands or loosens permissions:
+
+- `--pre-install` and `--post-install` scripts run with no consent question
+  today.
+- Install scripts named in the user's own `config.yaml` run with no consent
+  question.
+- A module's MCP servers, which the assistant launches, are written with no
+  consent question into files a project may commit.
+- The install report, dry run and `lola info` omit a module MCP server's `env`
+  and `headers`.
+- `allowed-tools`, which pre-approves tools in Claude Code, and an agent's
+  `permissionMode`, the permission mode it runs in, are installed with no
+  consent question. Lola warns about them for `claude-code`. Cursor, Gemini CLI
+  and Codex drop `permissionMode` with a warning; other targets can receive
+  the same keys with no warning.
+- A Codex agent with `sandbox_mode: danger-full-access` and an OpenCode agent
+  with `permission: allow` are installed with no consent question and no
+  warning.
+- Shell lines in a skill or command are installed with no consent question.
+- Frontmatter hooks and inline MCP servers that one user consents to sit in
+  files a project may commit, so they can reach everyone who clones it.
+
+This list records what reviews have found so far and is not the result of a
+security audit.
 
 ## Alternatives Considered
 
-### Alternative 1: Keep inlining, add an opt-out flag
+### Alternative 1: `INSTRUCTIONS.md` with Pointer Lines
 
-- Description: Leave the default and let anyone affected pass a flag.
-- Pros: No migration, no behaviour change, smallest diff.
-- Cons: Both reporters hit the problem before they knew a flag existed. A
-  default that requires a flag to be safe is not a safe default.
-- Reason for rejection: It addresses the complaint without addressing the cause.
+- Description: Module authors opt in by shipping `INSTRUCTIONS.md`, which each
+  target loads natively where it can (Cursor, Copilot, OpenCode). For Claude
+  Code and Gemini CLI only, Lola adds one `@` line per module to `CLAUDE.md` or
+  `GEMINI.md`, inside markers, at project scope only. A root `AGENTS.md` is no
+  longer delivered; a file that an Agent Plugins manifest declares still is.
+- Pros: Small diffs in user files. Presence is intent: nobody creates
+  `INSTRUCTIONS.md` by accident, so a file written for contributors is not
+  delivered as agent context.
+- Cons: Still edits the user's files, creating `CLAUDE.md` changes what Claude
+  Code loads, and Claude Code and Gemini CLI get nothing at user scope.
+- Reason for rejection: Claude Code and Gemini CLI can load rules without a
+  pointer, so the edit buys nothing. A `rules/` directory is also an opt-in by
+  name. Converting an `AGENTS.md`-only module gives that opt-in up for those
+  modules.
 
-### Alternative 2: Owned file plus pointer for every target
+### Alternative 2: Automatic Removal of the Old Blocks
 
-- Description: The previous form of this ADR. Every target gets
-  `<owned>/lola/<module>.md` and a generated `index.md`, with a one-line pointer
-  written into whichever user file the host reads.
-- Pros: One mechanism, uniform across targets, no per-host special cases.
-- Cons: Generalises a problem only `claude-code` and `gemini-cli` actually have,
-  and still delivers skill listings no host needs — paying the indirection cost
-  to solve a problem created by generating the content at all.
-- Reason for rejection: Superseded by verifying host capabilities first.
+- Description: Remove a block the Python CLI wrote only when it exactly matches
+  what that CLI would have generated; keep and report it otherwise.
+- Pros: Users whose blocks are unedited end with clean files and do nothing.
+- Cons: Lola still edits the user's instruction files. The comparison needs the
+  module copy from the Python installation and an exact reproduction of the
+  Python CLI's output.
+- Reason for rejection: Lola manages only what its own ledger records.
+  `lola migrate` lists each block with its file and marker instead.
 
-### Alternative 3: Write to a single shared `lola.md` per project
+### Alternative 3: Rejection of Every Path Through a Symbolic Link
 
-- Description: One Lola-owned file for all modules, as #148 suggests.
-- Pros: Very simple; one pointer, one file.
-- Cons: Uninstalling one module means editing a file that holds several, which
-  reintroduces the text-surgery problem inside Lola's own namespace.
-- Reason for rejection: Per-module files remain the unit that gets created and
-  deleted.
+- Description: Refuse any destination that traverses a link.
+- Pros: A checked-out repository cannot redirect a write.
+- Cons: Breaks dotfile setups, where the assistant's directory is a link.
+- Reason for rejection: Dotfile setups matter more. The three limits in section
+  4 (decided; not yet in lola-go) reduce the risk for links that lead outside
+  the root. They do nothing for links inside it.
 
-### Alternative 4: Never write user-authored files at all, including a pointer
+### Alternative 4: Trash Copies of Every Removed File
 
-- Description: Lola writes only its own directories and documents that the user
-  must add the reference by hand.
-- Pros: The strongest possible ownership boundary.
-- Cons: Nothing works until a manual step is completed, and the failure is
-  silent — the assistant simply behaves as though no module were installed.
-- Reason for rejection: A package manager whose output does nothing until the
-  user edits a file by hand is not finished. The decision above gets most of the
-  benefit anyway: five of seven targets need no user-file write.
-
-### Alternative 5: Drop instructions support entirely
-
-- Description: Remove the concept. Modules ship skills, commands, agents and
-  MCP servers only.
-- Pros: Deletes the problem outright, and the most code.
-- Cons: Always-on rules are a real category that skills cannot express — a skill
-  loads when its description matches, whereas "line limit is 80 characters" must
-  always apply. `cursor` supports this correctly today, so removal is a
-  regression there.
-- Reason for rejection: The category is legitimate; only its default was wrong.
+- Description: Uninstall and sync keep a copy of everything they delete.
+- Pros: One recovery path for all removals.
+- Cons: The trash fills with copies that installing the same version again
+  recreates.
+- Reason for rejection: The copies are kept for content that carries the
+  user's own work, or that a command was asked to move aside.
 
 ## Implementation Notes
 
-The migration is one-way removal. There is no new mechanism to migrate into, so
-the previous four-phase dual-write sequence does not apply.
+The behaviour is implemented in lola-go, except where it is marked "(decided;
+not yet in lola-go)". Those changes land before or with the code when lola-go is
+contributed to this repository:
 
-Removal runs during `lola install`, `lola update` and `lola uninstall`.
-Uninstall is included because a user can upgrade Lola and uninstall a module
-without ever running install or update, and the new uninstall path only knows
-about the new owned files and references. This is Lola deleting
-content Lola wrote, delimited by markers Lola placed, and it is reversible
-through version control like any other write.
+- the three limits on links that lead outside the target's root;
+- consent for `--pre-install` and `--post-install` scripts, asked once and
+  bound to the script's sha256;
+- conversion of an `AGENTS.md`-only module when it is added.
 
-The file to clean is resolved from each installation record's stored scope
-using the legacy destination, not the new one: the project's file for
-`scope: project`, and the user-level file the old code wrote for
-`scope: user` (`~/.claude/CLAUDE.md` for `claude-code`). For `gemini-cli` at
-`scope: user` both `~/GEMINI.md`, where current code writes, and
-`~/.gemini/GEMINI.md`, Gemini CLI's documented global file, are checked; a
-file without Lola's markers is left alone, so checking both is safe.
+No decision has been taken on two points, so this ADR records only what lola-go
+does today: links that stay inside the root, and frontmatter hooks and inline
+MCP servers in files a project may commit.
 
-A block is compared against what Lola would have generated from the
-project-local module copy at `.lola/modules/<name>/`, using the record's stored
-options, because that copy is the source the block was generated from.
-Comparison therefore runs before anything replaces or deletes that copy:
-before update refreshes it from the registered module, and before uninstall
-removes it. Comparing against the refreshed copy would mark every
-block from a since-changed module as hand-edited. For each module block inside
-a `lola:instructions` section, and for each module's entry in `gemini-cli`'s
-`lola:skills` section:
-
-| Condition                              | Action                   |
-|----------------------------------------|--------------------------|
-| Block matches what Lola would generate | Remove                   |
-| Block differs from generated content   | Keep, report hand-edited |
-| No project-local copy to compare with  | Keep, report             |
-| Module content present, markers absent | Leave file, report       |
-| Last block removed                     | Remove enclosing section |
-
-Reading a legacy `AGENTS.md` in order to compare against it is permitted; Lola
-declines to inject it, not to look at it.
-
-Where markers were removed by hand, the content is indistinguishable from the
-user's own writing. Lola leaves the file untouched and reports the file and
-module, rather than guessing which lines were once its own. Deleting unmarked
-lines risks destroying the user's work; leaving a duplicate is visible and
-recoverable.
-
-`--append-context` is recorded in installation records as well as accepted on
-the command line, so removing it means handling stored state, not only a CLI
-argument. The update path that replays a stored value today is deleted; the
-stored value is read only as a comparison input during migration.
-
-Two facts were confirmed while revising this decision. Neither changes it.
-
-1. `BaseAssistantTarget.generate_instructions` returns `False` by default and
-   `openclaw` does not override it, so `openclaw` delivers no instructions today
-   and its declared `.openclaw/instructions.md` path is unused. That remains
-   true; the unused path is removed.
-2. Gemini CLI's global context file is `~/.gemini/GEMINI.md`, not the
-   `~/GEMINI.md` Lola writes today. Under this decision Lola writes neither;
-   both remain only as legacy paths migration cleans.
-
-One fact is still open and is confirmed before the code depending on it is
-written: whether Copilot in VS Code loads skills is confirmed for `copilot-cli`
-but not for `copilot-vscode`. Since the latter subclasses the former, both write
-identical paths either way; only the documented exception list changes.
-
-**Agent Plugins instructions must be declared.** The accepted Agent Plugins
-Format ADR and the shipped loader fall back to `dev.getlola/AGENTS.md` when
-`plugin.json` declares no instructions path. That conflicts with this ADR, and
-this ADR governs delivery.
-
-Modules arrive from the Internet, and Lola must not pull in anything unexpected
-that will control agent behaviour. Instructions are therefore delivered only
-when they are explicitly declared, so that they can be reviewed: a path
-declared in `plugin.json`, or `INSTRUCTIONS.md` in the legacy layout. A file is
-never picked up merely because it is present. This is the same
-presence-is-not-intent rule section 1 applies to the legacy layout, and it also
-keeps an undeclared `AGENTS.md` copied into `.lola/modules/<name>/` from being
-treated as content Lola delivers.
-
-The default `lola mod init` scaffold already declares
-`./dev.getlola/AGENTS.md` in `plugin.json`, so scaffolded packages are
-unaffected. The Agent Plugins Format ADR and the loader need a follow-up change
-to drop the implicit fallback; this PR does not change them.
+Existing Python installations are imported once with `lola migrate`.
 
 ## References
 
-- Issue #158 — excessive material written into `AGENTS.md` and friends
-- Issue #148 — `lola sync` opt-out of changes to `AGENTS.md`
-- [ADR: Extension Architecture](extension-architecture.md) — target
-  extension kind
-- [ADR: Agent Plugins Format](agent-plugins-format.md) — package layout and
-  the `dev.getlola` instructions declaration
-- [Agent Plugins specification](https://agent-plugins.org/specification) —
-  section 9.1, the shared `.agents/plugins/` location
-- ADR: Extension Sandboxing, proposed separately — the same ownership
-  principle applied to extension effects
+- Issue #158: excessive material written into `AGENTS.md` and similar files
+- Issue #148: opting out of `lola sync` changes to `AGENTS.md`
+- Issue #250: behaviour at symlinked install destinations
+- [ADR: Agent Plugins Format](agent-plugins-format.md): package layout and the
+  `instructions` declaration
 - [Design: Assistant File
-  Ownership](../dev-guide/design/assistant-file-ownership.md) — layout,
-  reference syntax and migration detail
-- `src/lola/targets/base.py` — current managed-section writers and MCP config
-  merging
-- `src/lola/targets/cursor.py` — the owned-file pattern this ADR generalises
-- `src/lola/targets/openclaw.py` — current OpenClaw workspace resolution
-- [Cursor agent skills](https://cursor.com/docs/context/skills)
-- [OpenCode rules](https://opencode.ai/docs/rules/) and
-  [skills](https://opencode.ai/docs/skills/)
-- [Copilot custom instructions support][copilot-instructions]
-- [Copilot CLI agent skills][copilot-cli-skills]
-- [Gemini CLI context files][gemini-context]
-- [Gemini CLI Agent Skills discovery tiers][gemini-skills]
-- [Gemini CLI changelog][gemini-changelog] — v0.23.0 and v0.26.0
-- [OpenClaw agent workspace][openclaw-workspace] and
-  [bundled hooks][openclaw-hooks]
-- [OpenClaw skills loading order][openclaw-skills]
-
-[copilot-instructions]: https://docs.github.com/en/copilot/reference/custom-instructions-support
-[copilot-cli-skills]: https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills
-[gemini-context]: https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/gemini-md.md
-[gemini-skills]: https://geminicli.com/docs/cli/skills/#discovery-tiers
-[gemini-changelog]: https://github.com/google-gemini/gemini-cli/blob/main/docs/changelogs/index.md
-[openclaw-workspace]: https://docs.openclaw.ai/concepts/agent-workspace
-[openclaw-hooks]: https://docs.openclaw.ai/automation/hooks/bundled-hooks
-[openclaw-skills]: https://docs.openclaw.ai/tools/skills
+  Ownership](../dev-guide/design/assistant-file-ownership.md): where each
+  target writes
+- [Claude Code memory: AGENTS.md](https://code.claude.com/docs/en/memory)
