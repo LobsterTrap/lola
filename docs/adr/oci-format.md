@@ -2,8 +2,15 @@
 
 **Status**: Proposed
 **Date**: 2026-04-29
+**Last Updated**: 2026-12-28
 **Authors**: Daniele Martinoli
 **Reviewers**: []
+
+> **Note**: OCI sources are future work and not part of the Go port. Where
+> this ADR refers to `go-migration.md`, read the Go implementation ADR
+> (`go-implementation`); where it refers to `~/.lola/modules/`, read the cache
+> under the XDG cache directory (`$XDG_CACHE_HOME/lola/modules/`, by default
+> `~/.cache/lola/modules/`).
 
 ## Context
 
