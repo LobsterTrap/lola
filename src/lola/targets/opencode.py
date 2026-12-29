@@ -180,12 +180,13 @@ def _remove_mcps_from_opencode_file(
     if not dest_path.exists():
         return True
 
-    try:
-        existing_config = json.loads(dest_path.read_text())
-    except json.JSONDecodeError:
-        return True
+    existing_config = _read_mcp_config(
+        dest_path, "mcp", f"remove by hand: {', '.join(mcp_names)}"
+    )
+    if existing_config is None:
+        return False
 
-    if "mcp" not in existing_config:
+    if not existing_config["mcp"]:
         return True
 
     for name in mcp_names:

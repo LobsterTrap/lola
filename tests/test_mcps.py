@@ -739,18 +739,17 @@ class TestUnreadableMCPConfig:
         CopilotVSCodeTarget,
         OpenCodeTarget,
     ]
+    UNREADABLE = [
+        pytest.param('{\n  // my settings\n  "theme": "Dracula"\n}\n', id="comment"),
+        pytest.param('{"theme": "Dracula",}', id="trailing-comma"),
+        pytest.param('["not an object"]', id="not-an-object"),
+        pytest.param(
+            '{"mcpServers": null, "servers": null, "mcp": null}', id="null-servers"
+        ),
+    ]
 
     @pytest.mark.parametrize("target_cls", TARGETS)
-    @pytest.mark.parametrize(
-        "content",
-        [
-            '{\n  // my settings\n  "theme": "Dracula"\n}\n',
-            '{"theme": "Dracula",}',
-            '["not an object"]',
-            '{"mcpServers": null, "servers": null, "mcp": null}',
-        ],
-        ids=["comment", "trailing-comma", "not-an-object", "null-servers"],
-    )
+    @pytest.mark.parametrize("content", UNREADABLE)
     def test_generate_keeps_unreadable_config(
         self,
         tmp_path: Path,
@@ -768,7 +767,38 @@ class TestUnreadableMCPConfig:
 
         assert ok is False
         assert config.read_text() == content
-        assert "a[/b]/config.json" in capsys.readouterr().out.replace("\n", "")
+        expected = str(Path("a[/b]") / "config.json")
+        assert expected in capsys.readouterr().out.replace("\n", "")
+
+    @pytest.mark.parametrize("target_cls", TARGETS)
+    @pytest.mark.parametrize("content", UNREADABLE)
+    def test_remove_keeps_unreadable_config(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        target_cls: type[AssistantTarget],
+        content: str,
+    ) -> None:
+        """Removing MCPs names what is left behind instead of claiming success."""
+        config = tmp_path / "config.json"
+        config.write_text(content)
+
+        ok = target_cls().remove_mcps(config, "mod", ["my-server"])
+
+        assert ok is False
+        assert config.read_text() == content
+        assert "my-server" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("target_cls", TARGETS)
+    def test_remove_keeps_config_without_servers(
+        self, tmp_path: Path, target_cls: type[AssistantTarget]
+    ) -> None:
+        """A config that has no servers key is not touched."""
+        config = tmp_path / "config.json"
+        config.write_text("{}")
+
+        assert target_cls().remove_mcps(config, "mod", ["srv"]) is True
+        assert config.read_text() == "{}"
 
     @pytest.mark.parametrize("target_cls", TARGETS)
     def test_generate_fills_empty_config(
@@ -845,6 +875,19 @@ class TestUnreadableMCPConfigTracking:
         result = CliRunner().invoke(update_cmd, ["mod"])
 
         assert result.exit_code == 0, result.output
+        assert [i.mcps for i in self._registry(env).all()] == [["srv"]]
+
+    def test_update_does_not_claim_orphan_removal(self, env: Path) -> None:
+        """An orphaned server still in the file is not reported as removed."""
+        self._install(env)
+        config = env / "project" / ".gemini" / "settings.json"
+        config.write_text("// comment\n" + config.read_text())
+        self._set_servers(env, "new")
+
+        result = CliRunner().invoke(update_cmd, ["mod"])
+
+        assert result.exit_code == 0, result.output
+        assert "orphaned removed" not in result.output
         assert [i.mcps for i in self._registry(env).all()] == [["srv"]]
 
     def test_mcp_only_module_lists_failed_servers(self, env: Path) -> None:
