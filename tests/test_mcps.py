@@ -721,6 +721,55 @@ class TestMCPMerging:
 
 
 # =============================================================================
+# Unreadable Config Tests
+# =============================================================================
+
+
+class TestUnreadableMCPConfig:
+    """A config file Lola cannot parse must never be overwritten."""
+
+    TARGETS = [
+        ClaudeCodeTarget,
+        CursorTarget,
+        GeminiTarget,
+        CopilotVSCodeTarget,
+        OpenCodeTarget,
+    ]
+
+    @pytest.mark.parametrize("target_cls", TARGETS)
+    @pytest.mark.parametrize(
+        "content",
+        [
+            '{\n  // my settings\n  "theme": "Dracula"\n}\n',
+            '{"theme": "Dracula",}',
+            '["not an object"]',
+        ],
+        ids=["comment", "trailing-comma", "not-an-object"],
+    )
+    def test_generate_keeps_unreadable_config(
+        self, tmp_path, capsys, target_cls, content
+    ):
+        """Installing MCPs reports the file and leaves it as it was."""
+        config = tmp_path / "config.json"
+        config.write_text(content)
+
+        ok = target_cls().generate_mcps({"srv": {"command": "x"}}, config, "mod")
+
+        assert ok is False
+        assert config.read_text() == content
+        assert "config.json" in capsys.readouterr().out.replace("\n", "")
+
+    @pytest.mark.parametrize("target_cls", TARGETS)
+    def test_generate_fills_empty_config(self, tmp_path, target_cls):
+        """An empty file has nothing to lose and is written normally."""
+        config = tmp_path / "config.json"
+        config.write_text("\n")
+
+        assert target_cls().generate_mcps({"srv": {"command": "x"}}, config, "mod")
+        assert "srv" in config.read_text()
+
+
+# =============================================================================
 # Uninstall Tests
 # =============================================================================
 

@@ -15,6 +15,7 @@ from .base import (
     _convert_env_var_to_opencode,
     _generate_agent_with_frontmatter,
     _generate_passthrough_command,
+    _read_mcp_config,
     unlink_symlink_if_present,
 )
 
@@ -146,14 +147,9 @@ def _merge_mcps_into_opencode_file(
     - "env" becomes "environment"
     - Environment variables use {env:VAR} syntax
     """
-    # Read existing config
-    if dest_path.exists():
-        try:
-            existing_config = json.loads(dest_path.read_text())
-        except json.JSONDecodeError:
-            existing_config = {}
-    else:
-        existing_config = {}
+    existing_config = _read_mcp_config(dest_path)
+    if existing_config is None:
+        return False
 
     # Add schema if not present
     if "$schema" not in existing_config:

@@ -677,7 +677,7 @@ def _print_summary(
         for agent in failed_agents:
             console.print(f"    [red]{agent}[/red] [dim](source not found)[/dim]")
         for mcp in failed_mcps:
-            console.print(f"    [red]{mcp}[/red] [dim](source not found)[/dim]")
+            console.print(f"    [red]{mcp}[/red] [dim](not installed)[/dim]")
 
 
 def install_to_assistant(

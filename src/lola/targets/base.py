@@ -22,8 +22,11 @@ from pathlib import Path
 from typing import Any, Optional
 
 import yaml
+from rich.console import Console
 
 import lola.frontmatter as fm
+
+console = Console()
 
 
 def unlink_symlink_if_present(path: Path) -> None:
@@ -1030,6 +1033,31 @@ def _skill_source_dir(
     return local_module_path / skill_name
 
 
+def _read_mcp_config(dest_path: Path) -> dict[str, Any] | None:
+    """Read an assistant config file before merging MCP servers into it.
+
+    These files also hold the user's own settings, so a file that cannot be
+    parsed is reported and ``None`` is returned: callers must not write to it.
+    A missing or empty file is an empty config.
+    """
+    if not dest_path.exists():
+        return {}
+    try:
+        content = dest_path.read_text()
+        existing_config = json.loads(content) if content.strip() else {}
+    except ValueError:  # invalid JSON or not UTF-8
+        existing_config = None
+    if isinstance(existing_config, dict):
+        return existing_config
+
+    console.print(
+        f"  [yellow]MCP servers not added: {dest_path} is not a plain JSON "
+        "object (comments and trailing commas are not supported). The file "
+        "was left unchanged; fix it and run the command again.[/yellow]"
+    )
+    return None
+
+
 def _merge_mcps_into_file(
     dest_path: Path,
     module_name: str,  # noqa: ARG001 - kept for API symmetry, not used
@@ -1042,14 +1070,9 @@ def _merge_mcps_into_file(
         module_name: Unused; retained for interface symmetry with remove helper
         mcps: Dict of server_name -> server_config (keys written as-is, no prefix)
     """
-    # Read existing config
-    if dest_path.exists():
-        try:
-            existing_config = json.loads(dest_path.read_text())
-        except json.JSONDecodeError:
-            existing_config = {}
-    else:
-        existing_config = {}
+    existing_config = _read_mcp_config(dest_path)
+    if existing_config is None:
+        return False
 
     # Ensure mcpServers exists
     if "mcpServers" not in existing_config:
