@@ -830,6 +830,7 @@ def save_source_info(
     source_type: str,
     content_dirname: Optional[str] = None,
     ref: Optional[str] = None,
+    version: Optional[str] = None,
 ):
     """Save source information for a module."""
     source_file = module_path / SOURCE_FILE
@@ -843,6 +844,8 @@ def save_source_info(
         data["content_dirname"] = content_dirname
     if ref is not None:
         data["ref"] = ref
+    if version is not None:
+        data["version"] = version
     with open(source_file, "w") as f:
         yaml.dump(data, f, default_flow_style=False)
 

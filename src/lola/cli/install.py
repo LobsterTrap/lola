@@ -17,13 +17,18 @@ from lola.config import MODULES_DIR, MARKET_DIR, CACHE_DIR
 from lola.exceptions import (
     InstallationError,
     ModuleInvalidError,
+    ModuleNameError,
     ModuleNotFoundError,
     PathNotFoundError,
     ValidationError,
 )
 from lola.models import Installation, InstallationRegistry, Module
 from lola.market.manager import parse_market_ref, parse_ref_suffix, MarketplaceRegistry
-from lola.parsers import fetch_module_as_name, detect_source_type
+from lola.parsers import (
+    detect_source_type,
+    fetch_module_as_name,
+    validate_module_name,
+)
 from lola.cli.mod import (
     save_source_info,
     load_registered_module,
@@ -72,6 +77,27 @@ def _resolve_install_path(
     if assistant == "openclaw":
         return str(OpenClawTarget.resolve_workspace(workspace))
     return project_path
+
+
+def _registered_from(
+    module_path: Path,
+    repository: str,
+    content_dirname: Optional[str],
+    ref: Optional[str],
+) -> bool:
+    """Return True if module_path was fetched from exactly this source."""
+    info = load_source_info(module_path)
+    if not info:
+        return False
+    source = repository
+    if detect_source_type(repository) in ("folder", "zip", "tar"):
+        # save_source_info stores local sources as resolved paths.
+        source = str(Path(repository).resolve())
+    return (
+        info.get("source") == source
+        and info.get("content_dirname") == content_dirname
+        and info.get("ref") == ref
+    )
 
 
 def _fetch_from_marketplace(
@@ -131,8 +157,27 @@ def _fetch_from_marketplace(
     if not repository or not isinstance(repository, str):
         console.print(f"[red]Module '{module_name}' has no repository URL[/red]")
         raise SystemExit(1)
+
+    try:
+        validate_module_name(module_name)
+    except ModuleNameError as e:
+        handle_lola_error(e)
+
     content_dirname = module_dict.get("path")
     ref = ref_override if ref_override is not None else module_dict.get("ref")
+
+    # Reuse the registered module only if it was fetched from this exact
+    # source; otherwise the fetch below reports the existing module. An
+    # explicit @ref is never reused: a branch may have moved since.
+    registered_path = MODULES_DIR / module_name
+    if ref_override is None and _registered_from(
+        registered_path, repository, content_dirname, ref
+    ):
+        # The catalog version may be newer than the reused content, so take
+        # the one saved at fetch time (`lola mod update` clears it).
+        info = load_source_info(registered_path) or {}
+        return registered_path, {**module_dict, "version": info.get("version")}
+
     console.print(f"[green]Found '{module_name}' in '{marketplace_name}'[/green]")
     console.print(f"[dim]Repository: {repository}[/dim]")
     if ref:
@@ -148,7 +193,14 @@ def _fetch_from_marketplace(
         module_path = fetch_module_as_name(
             repository, MODULES_DIR, module_name, content_dirname, ref
         )
-        save_source_info(module_path, repository, source_type, content_dirname, ref)
+        save_source_info(
+            module_path,
+            repository,
+            source_type,
+            content_dirname,
+            ref,
+            version=module_dict.get("version"),
+        )
         console.print(f"[green]Added {module_name}[/green]")
         return module_path, module_dict
     except Exception as e:
