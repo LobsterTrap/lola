@@ -14,6 +14,7 @@ from .base import (
     MCPSupportMixin,
     _convert_env_var_to_cursor_vscode,
     _generate_passthrough_command,
+    _read_mcp_config,
     _transform_mcp_env_vars,
     unlink_symlink_if_present,
 )
@@ -267,16 +268,9 @@ def _merge_mcps_into_vscode_file(
     VS Code uses the top-level ``servers`` key (not ``mcpServers``). Server
     keys are written as-is (no module-name prefix).
     """
-    if dest_path.exists():
-        try:
-            existing_config = json.loads(dest_path.read_text())
-        except json.JSONDecodeError:
-            existing_config = {}
-    else:
-        existing_config = {}
-
-    if "servers" not in existing_config:
-        existing_config["servers"] = {}
+    existing_config = _read_mcp_config(dest_path, "servers")
+    if existing_config is None:
+        return False
 
     for name, server_config in mcps.items():
         existing_config["servers"][name] = _transform_mcp_to_vscode(server_config)
@@ -298,12 +292,13 @@ def _remove_mcps_from_vscode_file(
     if not dest_path.exists():
         return True
 
-    try:
-        existing_config = json.loads(dest_path.read_text())
-    except json.JSONDecodeError:
-        return True
+    existing_config = _read_mcp_config(
+        dest_path, "servers", f"remove by hand: {', '.join(mcp_names)}"
+    )
+    if existing_config is None:
+        return False
 
-    if "servers" not in existing_config:
+    if not existing_config["servers"]:
         return True
 
     for name in mcp_names:

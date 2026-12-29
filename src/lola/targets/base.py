@@ -22,8 +22,12 @@ from pathlib import Path
 from typing import Any, Optional
 
 import yaml
+from rich.console import Console
+from rich.markup import escape
 
 import lola.frontmatter as fm
+
+console = Console()
 
 
 def unlink_symlink_if_present(path: Path) -> None:
@@ -1030,6 +1034,39 @@ def _skill_source_dir(
     return local_module_path / skill_name
 
 
+def _read_mcp_config(
+    dest_path: Path,
+    servers_key: str,
+    next_step: str = "fix it and run the command again",
+) -> dict[str, Any] | None:
+    """Read an assistant config file before changing the MCP servers in it.
+
+    The returned config always has an object under ``servers_key``. A missing
+    or empty file is an empty config.
+
+    These files also hold the user's own settings, so a file that cannot be
+    used is reported, with ``next_step`` telling the user what to do, and
+    ``None`` is returned: callers must not write to it.
+    """
+    try:
+        content = dest_path.read_text(encoding="utf-8") if dest_path.exists() else ""
+        config = json.loads(content) if content.strip() else {}
+    except ValueError:  # invalid JSON or not UTF-8
+        config = None
+    if isinstance(config, dict) and isinstance(
+        config.setdefault(servers_key, {}), dict
+    ):
+        return config
+
+    console.print(
+        f"  [yellow]MCP servers skipped: {escape(str(dest_path))} must be a "
+        f"plain JSON object, with an object under '{servers_key}' if it is set "
+        "(comments and trailing commas are not supported). The file was left "
+        f"unchanged; {escape(next_step)}.[/yellow]"
+    )
+    return None
+
+
 def _merge_mcps_into_file(
     dest_path: Path,
     module_name: str,  # noqa: ARG001 - kept for API symmetry, not used
@@ -1042,18 +1079,9 @@ def _merge_mcps_into_file(
         module_name: Unused; retained for interface symmetry with remove helper
         mcps: Dict of server_name -> server_config (keys written as-is, no prefix)
     """
-    # Read existing config
-    if dest_path.exists():
-        try:
-            existing_config = json.loads(dest_path.read_text())
-        except json.JSONDecodeError:
-            existing_config = {}
-    else:
-        existing_config = {}
-
-    # Ensure mcpServers exists
-    if "mcpServers" not in existing_config:
-        existing_config["mcpServers"] = {}
+    existing_config = _read_mcp_config(dest_path, "mcpServers")
+    if existing_config is None:
+        return False
 
     # Add servers (no prefix)
     for name, server_config in mcps.items():
@@ -1085,12 +1113,13 @@ def _remove_mcps_from_file(
     if not dest_path.exists():
         return True
 
-    try:
-        existing_config = json.loads(dest_path.read_text())
-    except json.JSONDecodeError:
-        return True
+    existing_config = _read_mcp_config(
+        dest_path, "mcpServers", f"remove by hand: {', '.join(mcp_names)}"
+    )
+    if existing_config is None:
+        return False
 
-    if "mcpServers" not in existing_config:
+    if not existing_config["mcpServers"]:
         return True
 
     for name in mcp_names:

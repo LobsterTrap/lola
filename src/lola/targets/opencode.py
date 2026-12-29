@@ -15,6 +15,7 @@ from .base import (
     _convert_env_var_to_opencode,
     _generate_agent_with_frontmatter,
     _generate_passthrough_command,
+    _read_mcp_config,
     unlink_symlink_if_present,
 )
 
@@ -146,22 +147,13 @@ def _merge_mcps_into_opencode_file(
     - "env" becomes "environment"
     - Environment variables use {env:VAR} syntax
     """
-    # Read existing config
-    if dest_path.exists():
-        try:
-            existing_config = json.loads(dest_path.read_text())
-        except json.JSONDecodeError:
-            existing_config = {}
-    else:
-        existing_config = {}
+    existing_config = _read_mcp_config(dest_path, "mcp")
+    if existing_config is None:
+        return False
 
     # Add schema if not present
     if "$schema" not in existing_config:
         existing_config["$schema"] = "https://opencode.ai/config.json"
-
-    # Ensure mcp key exists
-    if "mcp" not in existing_config:
-        existing_config["mcp"] = {}
 
     # Add servers with transformed config (no prefix)
     for name, server_config in mcps.items():
@@ -188,12 +180,13 @@ def _remove_mcps_from_opencode_file(
     if not dest_path.exists():
         return True
 
-    try:
-        existing_config = json.loads(dest_path.read_text())
-    except json.JSONDecodeError:
-        return True
+    existing_config = _read_mcp_config(
+        dest_path, "mcp", f"remove by hand: {', '.join(mcp_names)}"
+    )
+    if existing_config is None:
+        return False
 
-    if "mcp" not in existing_config:
+    if not existing_config["mcp"]:
         return True
 
     for name in mcp_names:
