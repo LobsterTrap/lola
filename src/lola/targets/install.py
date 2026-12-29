@@ -632,6 +632,7 @@ def _print_summary(
         or installed_agents
         or installed_mcps
         or has_instructions
+        or failed_mcps
     ):
         return
 
@@ -655,7 +656,8 @@ def _print_summary(
     if has_instructions:
         parts.append("instructions")
 
-    console.print(f"  [green]{assistant}[/green] [dim]({', '.join(parts)})[/dim]")
+    summary = ", ".join(parts) or "no items"
+    console.print(f"  [green]{assistant}[/green] [dim]({summary})[/dim]")
 
     if verbose:
         for skill in installed_skills:
@@ -757,6 +759,20 @@ def install_to_assistant(
         or installed_mcps
         or instructions_installed
     ):
+        tracked_mcps = installed_mcps
+        if failed_mcps:
+            # The config file was not touched, so it still has the servers
+            # from the previous install.
+            tracked_mcps = next(
+                (
+                    inst.mcps
+                    for inst in registry.find(module.name)
+                    if inst.assistant == assistant
+                    and inst.scope == scope
+                    and inst.project_path == project_path
+                ),
+                [],
+            )
         registry.add(
             Installation(
                 module_name=module.name,
@@ -766,7 +782,7 @@ def install_to_assistant(
                 skills=installed_skills,
                 commands=installed_commands,
                 agents=installed_agents,
-                mcps=installed_mcps,
+                mcps=tracked_mcps,
                 has_instructions=instructions_installed,
                 append_context=append_context,
             )

@@ -1,13 +1,17 @@
 """Tests for MCP server functionality."""
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
 from lola import frontmatter as fm
-from lola.models import Installation, Module
+from lola.cli.install import install_cmd, uninstall_cmd, update_cmd
+from lola.models import Installation, InstallationRegistry, Module
 from lola.targets import (
+    AssistantTarget,
     ClaudeCodeTarget,
     CopilotVSCodeTarget,
     CursorTarget,
@@ -743,30 +747,112 @@ class TestUnreadableMCPConfig:
             '{\n  // my settings\n  "theme": "Dracula"\n}\n',
             '{"theme": "Dracula",}',
             '["not an object"]',
+            '{"mcpServers": null, "servers": null, "mcp": null}',
         ],
-        ids=["comment", "trailing-comma", "not-an-object"],
+        ids=["comment", "trailing-comma", "not-an-object", "null-servers"],
     )
     def test_generate_keeps_unreadable_config(
-        self, tmp_path, capsys, target_cls, content
-    ):
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        target_cls: type[AssistantTarget],
+        content: str,
+    ) -> None:
         """Installing MCPs reports the file and leaves it as it was."""
-        config = tmp_path / "config.json"
+        # Brackets must not be read as Rich markup.
+        config = tmp_path / "a[/b]" / "config.json"
+        config.parent.mkdir(parents=True)
         config.write_text(content)
 
         ok = target_cls().generate_mcps({"srv": {"command": "x"}}, config, "mod")
 
         assert ok is False
         assert config.read_text() == content
-        assert "config.json" in capsys.readouterr().out.replace("\n", "")
+        assert "a[/b]/config.json" in capsys.readouterr().out.replace("\n", "")
 
     @pytest.mark.parametrize("target_cls", TARGETS)
-    def test_generate_fills_empty_config(self, tmp_path, target_cls):
+    def test_generate_fills_empty_config(
+        self, tmp_path: Path, target_cls: type[AssistantTarget]
+    ) -> None:
         """An empty file has nothing to lose and is written normally."""
         config = tmp_path / "config.json"
         config.write_text("\n")
 
         assert target_cls().generate_mcps({"srv": {"command": "x"}}, config, "mod")
         assert "srv" in config.read_text()
+
+
+class TestUnreadableMCPConfigTracking:
+    """The registry must match what is in a config file Lola left alone."""
+
+    @pytest.fixture
+    def env(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """A registered module with one skill and one MCP server."""
+        skill = tmp_path / "modules" / "mod" / "skills" / "s1"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\ndescription: x\n---\n")
+        self._set_servers(tmp_path, "srv")
+        (tmp_path / "project" / ".gemini").mkdir(parents=True)
+        monkeypatch.setattr("lola.cli.install.MODULES_DIR", tmp_path / "modules")
+        monkeypatch.setattr("lola.cli.install.ensure_lola_dirs", lambda: None)
+        monkeypatch.setattr(
+            "lola.cli.install.get_registry", lambda: self._registry(tmp_path)
+        )
+        return tmp_path
+
+    @staticmethod
+    def _registry(env: Path) -> InstallationRegistry:
+        return InstallationRegistry(env / "installed.yml")
+
+    @staticmethod
+    def _set_servers(env: Path, *names: str) -> None:
+        servers = {name: {"command": "x"} for name in names}
+        (env / "modules" / "mod" / "mcps.json").write_text(
+            json.dumps({"mcpServers": servers})
+        )
+
+    @staticmethod
+    def _install(env: Path) -> str:
+        result = CliRunner().invoke(
+            install_cmd, ["mod", "-a", "gemini-cli", "-f", str(env / "project")]
+        )
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    def test_reinstall_keeps_tracked_servers(self, env: Path) -> None:
+        """Servers installed earlier can still be uninstalled afterwards."""
+        config = env / "project" / ".gemini" / "settings.json"
+        config.write_text('{"theme": "Dracula"}')
+        self._install(env)
+        readable = config.read_text()
+        config.write_text("// comment\n" + readable)
+        self._set_servers(env, "srv", "new")
+
+        self._install(env)
+
+        assert [i.mcps for i in self._registry(env).all()] == [["srv"]]
+        config.write_text(readable)
+        CliRunner().invoke(uninstall_cmd, ["mod", "-f"])
+        assert "srv" not in config.read_text()
+
+    def test_update_does_not_track_rejected_servers(self, env: Path) -> None:
+        """A server that was not written is not recorded as installed."""
+        self._install(env)
+        config = env / "project" / ".gemini" / "settings.json"
+        config.write_text("// comment\n" + config.read_text())
+        self._set_servers(env, "srv", "new")
+
+        result = CliRunner().invoke(update_cmd, ["mod"])
+
+        assert result.exit_code == 0, result.output
+        assert [i.mcps for i in self._registry(env).all()] == [["srv"]]
+
+    def test_mcp_only_module_lists_failed_servers(self, env: Path) -> None:
+        """Failed servers are listed even when nothing else was installed."""
+        shutil.rmtree(env / "modules" / "mod" / "skills")
+        (env / "project" / ".gemini" / "settings.json").write_text("{,}")
+
+        assert "srv (not installed)" in self._install(env)
 
 
 # =============================================================================

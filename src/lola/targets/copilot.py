@@ -268,12 +268,9 @@ def _merge_mcps_into_vscode_file(
     VS Code uses the top-level ``servers`` key (not ``mcpServers``). Server
     keys are written as-is (no module-name prefix).
     """
-    existing_config = _read_mcp_config(dest_path)
+    existing_config = _read_mcp_config(dest_path, "servers")
     if existing_config is None:
         return False
-
-    if "servers" not in existing_config:
-        existing_config["servers"] = {}
 
     for name, server_config in mcps.items():
         existing_config["servers"][name] = _transform_mcp_to_vscode(server_config)

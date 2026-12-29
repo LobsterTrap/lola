@@ -1480,7 +1480,8 @@ def update_cmd(module_name: Optional[str], assistant: Optional[str], verbose: bo
                 inst.skills = list(ctx.installed_skills)
                 inst.commands = list(ctx.current_commands)
                 inst.agents = list(ctx.current_agents)
-                inst.mcps = list(ctx.current_mcps)
+                if not result.mcps_failed:
+                    inst.mcps = list(ctx.current_mcps)
                 inst.has_instructions = result.instructions_ok
                 registry.add(inst)
 
