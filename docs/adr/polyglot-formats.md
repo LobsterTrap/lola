@@ -1,10 +1,14 @@
 # ADR: Polyglot Format Handling
 
-**Status**: Proposed
+**Status**: Deprecated
 **Date**: 2026-08-25
-**Last Updated**: 2026-08-26
+**Last Updated**: 2026-12-28
 **Authors**: trevor-vaughan
 **Reviewers**:
+
+> **Deprecated**: The Go code has no export command, shared install
+> location, target-owned adapters or WASM templates. Replaced by
+> [Module Formats](module-formats.md).
 
 ----
 > 🦾 Written with LLM assistance [claude-opus-5]
