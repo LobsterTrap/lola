@@ -57,16 +57,7 @@ New capabilities added without modifying core logic:
 - Plugin-like architecture for formats
 - No hardcoded assistant names in core logic
 
-### VII. Line Length Limit (NON-NEGOTIABLE)
-All files must respect 80-character line limit:
-- Code lines: max 80 characters
-- Markdown lines: max 80 characters (except URLs/code blocks)
-- Comments: max 80 characters
-- Properly break, fold, or escape long lines
-- Use implicit string concatenation for long strings
-- Use parentheses for multi-line expressions
-
-### VIII. Spec-Driven Development
+### VII. Spec-Driven Development
 Architectural and process changes require an ADR in `docs/adr/`
 before implementation begins. For significant features, a
 proposal is recommended in `openspec/changes/` or `specs/`.
@@ -91,7 +82,10 @@ See `docs/adr/spec-driven-development.md` for the full decision.
 - `golangci-lint run` must pass
 - Errors wrapped with context (`fmt.Errorf("x: %w", err)`)
 - No global mutable state
-- Tests use `testify` with `-race` flag enabled
+- Specs use Ginkgo and Gomega; small table-driven tests, fuzz
+  targets and subprocess helpers may use the standard `testing`
+  package
+- Tests run with the `-race` flag enabled
 
 ### Commit Message Standards
 - Format: Conventional Commits (feat, fix, docs, chore,
@@ -127,10 +121,11 @@ tests/                        # Python tests
 ├── conftest.py               # Shared fixtures
 ├── test_*.py                 # Test modules
 
-e2e/features/                 # BDD Gherkin tests
-├── steps/                    # Step implementations
-├── support/                  # Test helpers
-├── *.feature                 # Feature files
+e2e/features/                 # behave suite (Python CLI)
+e2e/<suite>/                  # Venom suites (Go CLI), in containers
+├── <suite>.venom.yml         # Test cases
+├── fixtures/                 # Test inputs
+└── scripts/                  # Suite helpers
 ```
 
 ### Documentation Requirements
@@ -144,7 +139,6 @@ e2e/features/                 # BDD Gherkin tests
 ### Pre-Commit (Automated)
 - Python: Ruff linting, ty check, mypy
 - Go: golangci-lint, go vet
-- 80-character line limit enforced
 - No trailing whitespace
 - YAML/Markdown valid
 
@@ -152,17 +146,16 @@ e2e/features/                 # BDD Gherkin tests
 - All tests pass (`pytest` + `go test -race ./...`)
 - Code coverage >80% for changed source files
 - No new type errors introduced
-- New CLI commands have e2e BDD tests
+- New CLI commands have an E2E suite added or extended: Venom for
+  Go; Python code stays under the behave suite until it is removed
 - Updated AGENTS.md if dev workflow changes
 
 ## Complexity Budget
 
 ### Maximum Complexity Thresholds
 - **Cyclomatic complexity**: <10 per function
-- **Source files**: <500 lines (refactor if exceeded)
 - **Function parameters**: <5 (use dataclasses for more)
 - **Nesting depth**: <4 levels
-- **Test files**: No limit (clarity over brevity)
 
 ### Violations Requiring Justification
 
@@ -170,7 +163,6 @@ e2e/features/                 # BDD Gherkin tests
 |---------|--------------|------------------------|
 | Circular imports | Never | Hard error |
 | `typing.Any` | External API boundaries | Document why |
-| >80 chars | URLs in markdown | N/A |
 | Magic numbers | Test data | Use descriptive vars |
 | God classes | Never | Split responsibilities |
 
@@ -197,5 +189,5 @@ For implementation-specific guidance during development, see
 - Testing patterns
 - Common tasks
 
-**Version**: 2.0.0 | **Ratified**: 2025-12-19 | **Last Amended**:
-2026-08-12
+**Version**: 3.0.0 | **Ratified**: 2025-12-19 | **Last Amended**:
+2026-12-28

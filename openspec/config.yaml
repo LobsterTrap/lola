@@ -12,11 +12,13 @@ context: |
 
   Key conventions:
   - Conventional Commits (feat, fix, docs, chore, test, refactor)
-  - 80-character line limit (code, markdown, comments)
   - Python: ruff + ty check + mypy, uv for deps
-  - Go: gofmt + golangci-lint, testify + -race
+  - Go: gofmt + golangci-lint, -race; Ginkgo and Gomega specs (small
+    table-driven tests, fuzz targets and subprocess helpers may use
+    the standard testing package)
   - >80% test coverage on changed source files
-  - E2E BDD tests required for new CLI commands (e2e/features/)
+  - New Go CLI commands require a Venom E2E suite (e2e/<suite>/);
+    Python code stays under behave (e2e/features/) until removed
   - Commit subjects: max 50 chars (tpope 50/72 rule)
 
 rules:
