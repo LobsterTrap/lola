@@ -63,7 +63,13 @@ def _fetch_from_marketplace_quiet(
     module_path = fetch_module_as_name(
         repository, MODULES_DIR, module_name, content_dirname
     )
-    save_source_info(module_path, repository, source_type, content_dirname)
+    save_source_info(
+        module_path,
+        repository,
+        source_type,
+        content_dirname,
+        version=module_dict.get("version"),
+    )
 
     return module_path, module_dict
 

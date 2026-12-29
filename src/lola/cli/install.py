@@ -173,9 +173,10 @@ def _fetch_from_marketplace(
     if ref_override is None and _registered_from(
         registered_path, repository, content_dirname, ref
     ):
-        # The catalog version may be newer than the reused content.
-        reused = {k: v for k, v in module_dict.items() if k != "version"}
-        return registered_path, reused
+        # The catalog version may be newer than the reused content, so take
+        # the one saved at fetch time (`lola mod update` clears it).
+        info = load_source_info(registered_path) or {}
+        return registered_path, {**module_dict, "version": info.get("version")}
 
     console.print(f"[green]Found '{module_name}' in '{marketplace_name}'[/green]")
     console.print(f"[dim]Repository: {repository}[/dim]")
@@ -192,7 +193,14 @@ def _fetch_from_marketplace(
         module_path = fetch_module_as_name(
             repository, MODULES_DIR, module_name, content_dirname, ref
         )
-        save_source_info(module_path, repository, source_type, content_dirname, ref)
+        save_source_info(
+            module_path,
+            repository,
+            source_type,
+            content_dirname,
+            ref,
+            version=module_dict.get("version"),
+        )
         console.print(f"[green]Added {module_name}[/green]")
         return module_path, module_dict
     except Exception as e:
@@ -1074,13 +1082,6 @@ def install_cmd(
                     shutil.rmtree(local_module_path)
                 handle_lola_error(e)
 
-    # install_to_assistant replaces the records, dropping their versions
-    recorded_versions = {
-        inst.assistant: inst.version
-        for inst in registry.find(module_name)
-        if inst.scope == scope and inst.project_path == install_project_path
-    }
-
     total_installed = 0
     for asst in assistants_to_install:
         total_installed += install_to_assistant(
@@ -1104,7 +1105,7 @@ def install_cmd(
         resolved_ref = (
             ref_override if ref_override is not None else module_dict.get("ref")
         )
-        if version or resolved_ref or recorded_versions:
+        if version or resolved_ref:
             installations = registry.find(module_name)
             for asst in assistants_to_install:
                 for inst in installations:
@@ -1113,7 +1114,8 @@ def install_cmd(
                         and inst.scope == scope
                         and inst.project_path == install_project_path
                     ):
-                        inst.version = version or recorded_versions.get(asst)
+                        if version:
+                            inst.version = version
                         if resolved_ref:
                             inst.ref = resolved_ref
                         registry.add(inst)  # Update the record

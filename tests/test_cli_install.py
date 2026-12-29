@@ -18,7 +18,7 @@ from lola.cli.install import (
 )
 from lola.market.manager import parse_market_ref, parse_ref_suffix
 from lola.models import Installation, InstallationRegistry
-from lola.parsers import save_source_info
+from lola.parsers import save_source_info, update_module
 
 
 class TestInstallCmd:
@@ -985,6 +985,20 @@ class TestMarketplaceReference:
         assert (skills / "demo-skill").exists()
         registry = InstallationRegistry(tmp_path / ".lola" / "installed.yml")
         assert [i.version for i in registry.find("demo-module")] == ["1.0.0"]
+
+    def test_marketplace_reinstall_after_mod_update_drops_version(
+        self, cli_runner: CliRunner, tmp_path: Path
+    ) -> None:
+        """Content refreshed by `mod update` must not keep its old version."""
+        source = self._make_source(tmp_path, "demo-module", "demo-skill")
+        self._install_from_demo_market(cli_runner, tmp_path, [source])
+        update_module(tmp_path / ".lola" / "modules" / "demo-module")
+
+        (result,) = self._install_from_demo_market(cli_runner, tmp_path, [source])
+
+        assert result.exit_code == 0, result.output
+        registry = InstallationRegistry(tmp_path / ".lola" / "installed.yml")
+        assert [i.version for i in registry.find("demo-module")] == [None]
 
     def test_marketplace_install_does_not_reuse_other_source(
         self, cli_runner: CliRunner, tmp_path: Path
