@@ -777,7 +777,10 @@ class TestMarketplaceReference:
                 return_value=modules_dir / "pinned-module",
             ) as mock_fetch,
         ):
-            (modules_dir / "pinned-module").mkdir()
+            registered = modules_dir / "pinned-module"
+            registered.mkdir()
+            # Same ref on record, but a branch may have moved since.
+            save_source_info(registered, str(source_repo), "git", ref="develop")
             _fetch_from_marketplace("demo", "pinned-module", ref_override="develop")
 
         _, _, _, _, ref_arg = mock_fetch.call_args[0]
@@ -980,6 +983,8 @@ class TestMarketplaceReference:
         assert "already exists" not in second.output
         skills = tmp_path / "project" / ".claude" / "skills"
         assert (skills / "demo-skill").exists()
+        registry = InstallationRegistry(tmp_path / ".lola" / "installed.yml")
+        assert [i.version for i in registry.find("demo-module")] == ["1.0.0"]
 
     def test_marketplace_install_does_not_reuse_other_source(
         self, cli_runner: CliRunner, tmp_path: Path

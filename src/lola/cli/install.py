@@ -167,9 +167,12 @@ def _fetch_from_marketplace(
     ref = ref_override if ref_override is not None else module_dict.get("ref")
 
     # Reuse the registered module only if it was fetched from this exact
-    # source; otherwise the fetch below reports the existing module.
+    # source; otherwise the fetch below reports the existing module. An
+    # explicit @ref is never reused: a branch may have moved since.
     registered_path = MODULES_DIR / module_name
-    if _registered_from(registered_path, repository, content_dirname, ref):
+    if ref_override is None and _registered_from(
+        registered_path, repository, content_dirname, ref
+    ):
         # The catalog version may be newer than the reused content.
         reused = {k: v for k, v in module_dict.items() if k != "version"}
         return registered_path, reused
@@ -1071,6 +1074,13 @@ def install_cmd(
                     shutil.rmtree(local_module_path)
                 handle_lola_error(e)
 
+    # install_to_assistant replaces the records, dropping their versions
+    recorded_versions = {
+        inst.assistant: inst.version
+        for inst in registry.find(module_name)
+        if inst.scope == scope and inst.project_path == install_project_path
+    }
+
     total_installed = 0
     for asst in assistants_to_install:
         total_installed += install_to_assistant(
@@ -1094,7 +1104,7 @@ def install_cmd(
         resolved_ref = (
             ref_override if ref_override is not None else module_dict.get("ref")
         )
-        if version or resolved_ref:
+        if version or resolved_ref or recorded_versions:
             installations = registry.find(module_name)
             for asst in assistants_to_install:
                 for inst in installations:
@@ -1103,8 +1113,7 @@ def install_cmd(
                         and inst.scope == scope
                         and inst.project_path == install_project_path
                     ):
-                        if version:
-                            inst.version = version
+                        inst.version = version or recorded_versions.get(asst)
                         if resolved_ref:
                             inst.ref = resolved_ref
                         registry.add(inst)  # Update the record
