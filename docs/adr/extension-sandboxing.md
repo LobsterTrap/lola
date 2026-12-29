@@ -1,10 +1,14 @@
 # ADR: Extension Sandboxing
 
-**Status**: Proposed
+**Status**: Deprecated
 **Date**: 2026-08-25
-**Last Updated**: 2026-10-08
+**Last Updated**: 2026-12-28
 **Authors**: trevor-vaughan
 **Reviewers**:
+
+> **Deprecated**: lola runs no extension code, so there is none to sandbox;
+> install hook consent is covered by the trust and consent ADR. Replaced by
+> [Target Specs](target-specs.md).
 
 ----
 > 🦾 Written with LLM assistance [claude-opus-5]

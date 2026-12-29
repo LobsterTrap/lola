@@ -1,5 +1,9 @@
 # Extension Sandboxing — Implementation Design
 
+> **Deprecated**: lola runs no extension code, so there is none to sandbox;
+> install hook consent is covered by the trust and consent ADR. Replaced by
+> [Target Specs](../../adr/target-specs.md).
+
 ----
 > 🦾 Written with LLM assistance [claude-opus-5]
 > 💪 Reviewed by a human before submission

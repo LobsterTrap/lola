@@ -1,10 +1,13 @@
 # ADR: Extension Architecture
 
-**Status**: Proposed
+**Status**: Deprecated
 **Date**: 2026-04-28
-**Last Updated**: 2026-08-26
+**Last Updated**: 2026-12-28
 **Authors**: Igor Brandao
 **Reviewers**:
+
+> **Deprecated**: lola adds assistants with declarative YAML specs instead of
+> executable extensions. Replaced by [Target Specs](target-specs.md).
 
 ## Context
 
