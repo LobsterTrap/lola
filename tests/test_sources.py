@@ -975,6 +975,127 @@ class TestUpdateModule:
         # Module should still be at original name
         assert (dest_dir / "mymodule").exists()
 
+    def test_update_folder_preserves_content_dirname(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Update keeps repo root when content_dirname is set."""
+        from lola.models import Module
+        from lola.parsers import fetch_module_as_name, load_source_info
+
+        repo = tmp_path / "monorepo"
+        alpha = repo / "plugins" / "alpha" / "skills" / "a"
+        alpha.mkdir(parents=True)
+        (alpha / "SKILL.md").write_text("---\ndescription: alpha\n---\n# A\n")
+        beta = repo / "plugins" / "beta" / "skills" / "b"
+        beta.mkdir(parents=True)
+        (beta / "SKILL.md").write_text("---\ndescription: beta v1\n---\n# B1\n")
+
+        dest_dir = tmp_path / "modules"
+        dest_dir.mkdir()
+        module_path = fetch_module_as_name(
+            str(repo),
+            dest_dir,
+            "beta",
+            module_content_dirname="plugins/beta",
+        )
+        save_source_info(
+            module_path,
+            str(repo),
+            "folder",
+            content_dirname="plugins/beta",
+        )
+
+        # Modify target skill and add a new skill under plugins/beta
+        (beta / "SKILL.md").write_text("---\ndescription: beta v2\n---\n# B2\n")
+        extra = repo / "plugins" / "beta" / "skills" / "c"
+        extra.mkdir(parents=True)
+        (extra / "SKILL.md").write_text("---\ndescription: beta c\n---\n# C\n")
+
+        update_module(module_path)
+
+        info = load_source_info(module_path)
+        assert info is not None
+        assert info.get("content_dirname") == "plugins/beta"
+        loaded = Module.from_path(module_path, "plugins/beta")
+        assert loaded is not None
+        assert loaded.skills == ["b", "c"]
+        updated_skill = module_path / "plugins" / "beta" / "skills" / "b"
+        assert "beta v2" in (updated_skill / "SKILL.md").read_text()
+
+    def test_update_folder_preserves_root_content_dirname(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Update keeps source root when content_dirname is '/'."""
+        from lola.models import Module
+        from lola.parsers import fetch_module_as_name, load_source_info
+
+        repo = tmp_path / "rootmod"
+        repo.mkdir()
+        (repo / "SKILL.md").write_text("---\ndescription: root v1\n---\n# R1\n")
+        nested = repo / "nested" / "skills" / "sub"
+        nested.mkdir(parents=True)
+        (nested / "SKILL.md").write_text("---\ndescription: sub\n---\n# S\n")
+
+        dest_dir = tmp_path / "modules"
+        dest_dir.mkdir()
+        module_path = fetch_module_as_name(
+            str(repo),
+            dest_dir,
+            "rootmod",
+            module_content_dirname="/",
+        )
+        save_source_info(
+            module_path,
+            str(repo),
+            "folder",
+            content_dirname="/",
+        )
+
+        (repo / "SKILL.md").write_text("---\ndescription: root v2\n---\n# R2\n")
+
+        update_module(module_path)
+
+        info = load_source_info(module_path)
+        assert info is not None
+        assert info.get("content_dirname") == "/"
+        assert (module_path / "SKILL.md").exists()
+        assert "root v2" in (module_path / "SKILL.md").read_text()
+        loaded = Module.from_path(module_path, "/")
+        assert loaded is not None
+        assert loaded.is_single_skill is True
+
+    def test_update_passes_content_dirname_to_handler(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """update_module forwards content_dirname and ref to fetch."""
+        module_path = tmp_path / "modules" / "custom-mod"
+        module_path.mkdir(parents=True)
+        save_source_info(
+            module_path,
+            "https://example.com/repo.git",
+            "git",
+            content_dirname="plugins/custom",
+            ref="v1.0.0",
+        )
+
+        fetched = tmp_path / "fetched" / "custom-mod"
+        fetched.mkdir(parents=True)
+
+        mock_handler = MagicMock()
+        mock_handler.__class__.__name__ = "GitSourceHandler"
+        mock_handler.fetch.return_value = fetched
+
+        with patch("lola.parsers.SOURCE_HANDLERS", [mock_handler]):
+            update_module(module_path)
+
+        mock_handler.fetch.assert_called_once()
+        kwargs = mock_handler.fetch.call_args.kwargs
+        assert kwargs.get("module_content_dirname") == "plugins/custom"
+        assert kwargs.get("ref") == "v1.0.0"
+
 
 class TestDownloadFile:
     """Tests for download_file()."""
