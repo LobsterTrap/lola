@@ -975,7 +975,10 @@ class TestUpdateModule:
         # Module should still be at original name
         assert (dest_dir / "mymodule").exists()
 
-    def test_update_folder_preserves_content_dirname(self, tmp_path):
+    def test_update_folder_preserves_content_dirname(
+        self,
+        tmp_path: Path,
+    ) -> None:
         """Update keeps repo root when content_dirname is set."""
         from lola.models import Module
         from lola.parsers import fetch_module_as_name, load_source_info
@@ -1020,7 +1023,10 @@ class TestUpdateModule:
         updated_skill = module_path / "plugins" / "beta" / "skills" / "b"
         assert "beta v2" in (updated_skill / "SKILL.md").read_text()
 
-    def test_update_folder_preserves_root_content_dirname(self, tmp_path):
+    def test_update_folder_preserves_root_content_dirname(
+        self,
+        tmp_path: Path,
+    ) -> None:
         """Update keeps source root when content_dirname is '/'."""
         from lola.models import Module
         from lola.parsers import fetch_module_as_name, load_source_info
@@ -1060,7 +1066,10 @@ class TestUpdateModule:
         assert loaded is not None
         assert loaded.is_single_skill is True
 
-    def test_update_passes_content_dirname_to_handler(self, tmp_path):
+    def test_update_passes_content_dirname_to_handler(
+        self,
+        tmp_path: Path,
+    ) -> None:
         """update_module forwards content_dirname and ref to fetch."""
         module_path = tmp_path / "modules" / "custom-mod"
         module_path.mkdir(parents=True)
